@@ -1,6 +1,8 @@
-import pytest
 from unittest.mock import patch
-from adventure_handler.dice import roll_d20, roll_check, stat_check
+
+import pytest
+
+from adventure_handler.dice import roll_check, roll_d20, stat_check
 
 
 def test_roll_d20():

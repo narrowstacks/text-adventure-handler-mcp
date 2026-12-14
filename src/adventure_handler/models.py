@@ -1,6 +1,7 @@
 """Pydantic models for adventure handler."""
-from typing import Optional, Any
 from datetime import datetime
+from typing import Any
+
 from pydantic import BaseModel, Field
 
 
@@ -69,8 +70,8 @@ class DiceRoll(BaseModel):
     roll: int = Field(ge=1, le=20)
     modifier: int = 0
     total: int
-    dc: Optional[int] = None
-    success: Optional[bool] = None
+    dc: int | None = None
+    success: bool | None = None
     message: str
 
 
@@ -132,7 +133,7 @@ class Action(BaseModel):
     """Player action in the game."""
     session_id: str
     action_text: str
-    stat_used: Optional[str] = None
+    stat_used: str | None = None
     difficulty_class: int = 10
     timestamp: datetime
 
@@ -187,7 +188,7 @@ class Item(BaseModel):
     session_id: str
     name: str
     description: str
-    location: Optional[str] = None  # Where the item is located (None if in player inventory)
+    location: str | None = None  # Where the item is located (None if in player inventory)
     properties: dict[str, Any] = Field(default_factory=dict)  # Custom properties (usable, consumable, key_item, etc.)
     created_at: datetime = Field(default_factory=datetime.now)
 

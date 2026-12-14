@@ -1,11 +1,14 @@
-import pytest
-import pytest_asyncio
 import uuid
 from datetime import datetime
-from adventure_handler.database import AdventureDB
-from adventure_handler.models import Character, Memory, Adventure
-from adventure_handler.server import record_event, get_session_info, add_character_memory, db as server_db
 from unittest.mock import patch
+
+import pytest
+import pytest_asyncio
+
+from adventure_handler.database import AdventureDB
+from adventure_handler.models import Adventure, Character, Memory
+from adventure_handler.server import get_session_info, record_event
+
 
 @pytest_asyncio.fixture
 async def test_db(tmp_path):

@@ -1,22 +1,49 @@
 """SQLite database operations for adventure handler."""
 import json
-import aiosqlite
 import os
+import sqlite3
 from datetime import datetime
 from pathlib import Path
-from typing import Optional
+
+import aiosqlite
+
 from .models import (
-    Adventure, GameSession, PlayerState, Action, StatDefinition, WordList,
-    Character, Location, Item, SessionSummary, InventoryItem, QuestStatus,
-    NarratorThought, Memory, StatusEffect, Faction, FeatureConfig, TimeConfig,
-    CurrencyConfig, FactionDefinition
+    Action,
+    Adventure,
+    Character,
+    CurrencyConfig,
+    Faction,
+    FactionDefinition,
+    FeatureConfig,
+    GameSession,
+    InventoryItem,
+    Item,
+    Location,
+    Memory,
+    NarratorThought,
+    PlayerState,
+    QuestStatus,
+    SessionSummary,
+    StatDefinition,
+    StatusEffect,
+    TimeConfig,
+    WordList,
 )
+
+
+async def _add_column_if_missing(conn: aiosqlite.Connection, table: str, column_def: str) -> None:
+    """Migrate an older database by adding a column; a no-op when it already exists."""
+    try:
+        await conn.execute(f"ALTER TABLE {table} ADD COLUMN {column_def}")
+    except sqlite3.OperationalError as e:
+        if "duplicate column" not in str(e):
+            raise
 
 
 class AdventureDB:
     """SQLite database for adventure handler."""
 
-    def __init__(self, db_path: Optional[str] = None):
+    def __init__(self, db_path: str | None = None):
         if db_path is None:
             # Check environment variable first
             env_path = os.environ.get("ADVENTURE_DB_PATH")
@@ -128,10 +155,7 @@ class AdventureDB:
             )
             
             # Migration for existing databases (idempotent-ish)
-            try:
-                await conn.execute("ALTER TABLE characters ADD COLUMN memories JSON DEFAULT '[]'")
-            except Exception:
-                pass # Column likely exists
+            await _add_column_if_missing(conn, "characters", "memories JSON DEFAULT '[]'")
 
             await conn.execute(
                 """
@@ -205,42 +229,18 @@ class AdventureDB:
             )
 
             # Migration for existing databases to add new fields to player_state
-            try:
-                await conn.execute("ALTER TABLE player_state ADD COLUMN currency INTEGER DEFAULT 0")
-            except Exception:
-                pass
-            try:
-                await conn.execute("ALTER TABLE player_state ADD COLUMN game_time INTEGER DEFAULT 0")
-            except Exception:
-                pass
-            try:
-                await conn.execute("ALTER TABLE player_state ADD COLUMN game_day INTEGER DEFAULT 1")
-            except Exception:
-                pass
+            await _add_column_if_missing(conn, "player_state", "currency INTEGER DEFAULT 0")
+            await _add_column_if_missing(conn, "player_state", "game_time INTEGER DEFAULT 0")
+            await _add_column_if_missing(conn, "player_state", "game_day INTEGER DEFAULT 1")
 
             # Migration for adventures table to add starting_hp (older databases)
-            try:
-                await conn.execute("ALTER TABLE adventures ADD COLUMN starting_hp INTEGER DEFAULT 10")
-            except Exception:
-                pass
+            await _add_column_if_missing(conn, "adventures", "starting_hp INTEGER DEFAULT 10")
 
             # Migration for adventures table to add new feature configs
-            try:
-                await conn.execute("ALTER TABLE adventures ADD COLUMN features JSON DEFAULT '{}'")
-            except Exception:
-                pass
-            try:
-                await conn.execute("ALTER TABLE adventures ADD COLUMN time_config JSON DEFAULT '{}'")
-            except Exception:
-                pass
-            try:
-                await conn.execute("ALTER TABLE adventures ADD COLUMN currency_config JSON DEFAULT '{}'")
-            except Exception:
-                pass
-            try:
-                await conn.execute("ALTER TABLE adventures ADD COLUMN factions JSON DEFAULT '[]'")
-            except Exception:
-                pass
+            await _add_column_if_missing(conn, "adventures", "features JSON DEFAULT '{}'")
+            await _add_column_if_missing(conn, "adventures", "time_config JSON DEFAULT '{}'")
+            await _add_column_if_missing(conn, "adventures", "currency_config JSON DEFAULT '{}'")
+            await _add_column_if_missing(conn, "adventures", "factions JSON DEFAULT '[]'")
 
             await conn.commit()
 
@@ -279,7 +279,7 @@ class AdventureDB:
             )
             await conn.commit()
 
-    async def get_adventure(self, adventure_id: str) -> Optional[Adventure]:
+    async def get_adventure(self, adventure_id: str) -> Adventure | None:
         """Retrieve an adventure by ID."""
         async with self._get_conn() as conn:
             conn.row_factory = aiosqlite.Row
@@ -414,7 +414,7 @@ class AdventureDB:
 
         return True
 
-    async def get_session(self, session_id: str) -> Optional[GameSession]:
+    async def get_session(self, session_id: str) -> GameSession | None:
         """Get a game session."""
         async with self._get_conn() as conn:
             conn.row_factory = aiosqlite.Row
@@ -516,7 +516,7 @@ class AdventureDB:
             await conn.commit()
         return True
 
-    async def add_action(self, session_id: str, action: Action, outcome: str, score_change: int, dice_roll: Optional[dict] = None) -> None:
+    async def add_action(self, session_id: str, action: Action, outcome: str, score_change: int, dice_roll: dict | None = None) -> None:
         """Record a player action."""
         async with self._get_conn() as conn:
             await conn.execute(
@@ -575,7 +575,7 @@ class AdventureDB:
             )
             await conn.commit()
 
-    async def get_character(self, character_id: str) -> Optional[Character]:
+    async def get_character(self, character_id: str) -> Character | None:
         """Retrieve a character by ID."""
         async with self._get_conn() as conn:
             conn.row_factory = aiosqlite.Row
@@ -681,7 +681,7 @@ class AdventureDB:
             )
             await conn.commit()
 
-    async def get_location(self, location_id: str) -> Optional[Location]:
+    async def get_location(self, location_id: str) -> Location | None:
         """Retrieve a location by ID."""
         async with self._get_conn() as conn:
             conn.row_factory = aiosqlite.Row
@@ -775,7 +775,7 @@ class AdventureDB:
             )
             await conn.commit()
 
-    async def get_item(self, item_id: str) -> Optional[Item]:
+    async def get_item(self, item_id: str) -> Item | None:
         """Retrieve an item by ID."""
         async with self._get_conn() as conn:
             conn.row_factory = aiosqlite.Row
@@ -797,7 +797,7 @@ class AdventureDB:
             created_at=datetime.fromisoformat(row["created_at"]),
         )
 
-    async def list_items(self, session_id: str, location: Optional[str] = None) -> list[Item]:
+    async def list_items(self, session_id: str, location: str | None = None) -> list[Item]:
         """List all items in a session, optionally filtered by location."""
         async with self._get_conn() as conn:
             conn.row_factory = aiosqlite.Row
@@ -951,7 +951,7 @@ class AdventureDB:
             )
             await conn.commit()
 
-    async def get_status_effect(self, effect_id: str) -> Optional[StatusEffect]:
+    async def get_status_effect(self, effect_id: str) -> StatusEffect | None:
         """Retrieve a status effect by ID."""
         async with self._get_conn() as conn:
             conn.row_factory = aiosqlite.Row
@@ -1055,7 +1055,7 @@ class AdventureDB:
             )
             await conn.commit()
 
-    async def get_faction(self, faction_id: str) -> Optional[Faction]:
+    async def get_faction(self, faction_id: str) -> Faction | None:
         """Retrieve a faction by ID."""
         async with self._get_conn() as conn:
             conn.row_factory = aiosqlite.Row

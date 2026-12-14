@@ -6,7 +6,7 @@ try:
 except PackageNotFoundError:
     __version__ = "0.0.0"
 
-__all__ = ["mcp", "load_sample_adventures"]
+__all__ = ["load_sample_adventures", "mcp"]
 
 
 def __getattr__(name: str):

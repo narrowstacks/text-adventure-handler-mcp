@@ -1,9 +1,12 @@
+from datetime import datetime
+from unittest.mock import AsyncMock, patch
+
 import pytest
 from fastmcp.exceptions import ToolError
-from unittest.mock import MagicMock, patch, AsyncMock
+
 from adventure_handler.models import Character, GameSession, PlayerState
 from adventure_handler.server import manage_character
-from datetime import datetime
+
 
 @pytest.fixture
 def mock_db():

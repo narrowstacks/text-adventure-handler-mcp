@@ -1,15 +1,14 @@
+from datetime import datetime
+
 import pytest
 import pytest_asyncio
-import json
-from datetime import datetime
+
 from adventure_handler.database import AdventureDB
 from adventure_handler.models import (
+    Action,
     Adventure,
     StatDefinition,
     WordList,
-    PlayerState,
-    Action,
-    DiceRoll
 )
 
 
@@ -51,14 +50,16 @@ async def test_init_db(db):
     """Test database initialization."""
     # Just by using the fixture, init_db is called.
     # We can verify tables exist.
-    async with db._get_conn() as conn:
-        async with conn.execute("SELECT name FROM sqlite_master WHERE type='table'") as cursor:
-            tables = await cursor.fetchall()
-            table_names = [t[0] for t in tables]
-            assert "adventures" in table_names
-            assert "game_sessions" in table_names
-            assert "player_state" in table_names
-            assert "action_history" in table_names
+    async with (
+        db._get_conn() as conn,
+        conn.execute("SELECT name FROM sqlite_master WHERE type='table'") as cursor,
+    ):
+        tables = await cursor.fetchall()
+        table_names = [t[0] for t in tables]
+        assert "adventures" in table_names
+        assert "game_sessions" in table_names
+        assert "player_state" in table_names
+        assert "action_history" in table_names
 
 
 @pytest.mark.asyncio

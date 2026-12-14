@@ -1,11 +1,9 @@
 """Custom JSON validation for FastMCP tools to handle both dict and JSON string inputs."""
 
 import json
-from typing import Any, Dict, Optional, Union
-from pydantic import field_validator, ValidationInfo
 
 
-def json_or_dict_validator(v: Union[dict, str, None]) -> Optional[dict]:
+def json_or_dict_validator(v: dict | str | None) -> dict | None:
     """
     Validator that accepts either a dictionary or a JSON string and returns a dictionary.
 
@@ -30,19 +28,21 @@ def json_or_dict_validator(v: Union[dict, str, None]) -> Optional[dict]:
         try:
             parsed = json.loads(v)
             if not isinstance(parsed, dict):
-                raise ValueError(f"JSON string must parse to a dictionary, got {type(parsed).__name__}")
+                # Pydantic only converts ValueError into a ValidationError, so not TypeError.
+                raise ValueError(f"JSON string must parse to a dictionary, got {type(parsed).__name__}")  # noqa: TRY004
             return parsed
         except json.JSONDecodeError as e:
-            raise ValueError(f"Invalid JSON string: {str(e)}")
+            raise ValueError(f"Invalid JSON string: {e!s}")
     raise TypeError(f"Expected dict, JSON string, or None; got {type(v).__name__}")
 
 
 # Alternative: Using Pydantic's BeforeValidator for type coercion
-from pydantic import BeforeValidator
 from typing import Annotated
 
+from pydantic import BeforeValidator
+
 # Create a type alias that automatically converts JSON strings to dicts
-JsonDict = Annotated[Optional[dict], BeforeValidator(json_or_dict_validator)]
+JsonDict = Annotated[dict | None, BeforeValidator(json_or_dict_validator)]
 
 
 # For testing purposes
@@ -64,7 +64,7 @@ if __name__ == "__main__":
         try:
             model = TestModel(data=test)
             print(f"✅ Input type: {type(test).__name__:10} → Output: {model.data}")
-        except Exception as e:
+        except (ValueError, TypeError) as e:
             print(f"❌ Input type: {type(test).__name__:10} → Error: {e}")
 
     # Test error cases
@@ -79,5 +79,5 @@ if __name__ == "__main__":
         try:
             model = TestModel(data=test)
             print(f"✅ Input: {test} → Output: {model.data}")
-        except Exception as e:
+        except (ValueError, TypeError) as e:
             print(f"❌ Input: {test} → Error: {type(e).__name__}: {e}")
