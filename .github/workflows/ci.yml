@@ -1,0 +1,140 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  python:
+    name: Python ${{ matrix.python }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.13"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: ${{ matrix.python }}
+          enable-cache: true
+      - run: uv sync --locked
+      - run: uv run ruff check
+      - run: uv run pytest
+
+  package:
+    name: Python package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.11"
+      - run: uv build
+      - name: Wheel ships the adventures and rules
+        run: |
+          python3 - <<'PY'
+          import glob, zipfile
+          names = zipfile.ZipFile(glob.glob("dist/*.whl")[0]).namelist()
+          adventures = [n for n in names if n.startswith("adventure_handler/adventures/") and n.endswith(".json")]
+          assert adventures, "no adventure JSON files in the wheel"
+          assert "adventure_handler/prompt_and_rules.json" in names, "prompt_and_rules.json missing from the wheel"
+          print(f"wheel OK: {len(adventures)} adventures")
+          PY
+      - name: Installed wheel starts and serves tools
+        env:
+          ADVENTURE_DB_PATH: ${{ runner.temp }}/ci.db
+        run: |
+          uv run --isolated --no-project --with dist/*.whl python - <<'PY'
+          import asyncio
+          from fastmcp import Client
+          from adventure_handler.server import mcp
+
+          async def main():
+              async with Client(mcp) as client:
+                  tools = await client.list_tools()
+                  adventures = (await client.call_tool("list_adventures", {})).structured_content["result"]
+                  assert tools and adventures, "server started without tools or adventures"
+                  print(f"{len(tools)} tools, {len(adventures)} adventures")
+
+          asyncio.run(main())
+          PY
+
+  web:
+    name: Web UI
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: web/package.json
+      - run: bun install --frozen-lockfile
+      - run: bun run check
+      - run: bun run build
+
+  docker:
+    name: Web UI image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ./web
+          push: false
+          load: true
+          tags: text-adventure-web:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Container serves the API
+        run: |
+          docker run -d --name web -p 3000:3000 text-adventure-web:ci
+          body=$(curl -sf --retry 10 --retry-connrefused --retry-delay 1 http://127.0.0.1:3000/api/health)
+          echo "$body"
+          grep -q '"status"' <<< "$body"
+          curl -sf -o /dev/null http://127.0.0.1:3000/
+      - if: failure()
+        run: docker logs web
+
+  plugin:
+    name: Claude Code plugin
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: web/package.json
+      - name: Validate marketplace and plugin
+        env:
+          CLAUDE_CODE_VERSION: 2.1.346
+        run: |
+          bunx @anthropic-ai/claude-code@"$CLAUDE_CODE_VERSION" plugin validate .
+          bunx @anthropic-ai/claude-code@"$CLAUDE_CODE_VERSION" plugin validate ./plugin --strict
+      - name: Plugin and package versions match
+        run: |
+          py=$(grep -m1 '^version = ' pyproject.toml | cut -d'"' -f2)
+          plugin=$(python3 -c "import json;print(json.load(open('plugin/.claude-plugin/plugin.json'))['version'])")
+          echo "pyproject $py, plugin $plugin"
+          test "$py" = "$plugin"

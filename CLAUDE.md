@@ -258,6 +258,18 @@ The repo is also a Claude Code plugin marketplace: `.claude-plugin/marketplace.j
 - Claude Code caches plugins by `version`: bump `plugin/.claude-plugin/plugin.json` whenever the skill or plugin config changes, or installed users will not get it.
 - Validate with `claude plugin validate . && claude plugin validate ./plugin --strict`.
 
+## CI and Releases
+
+- `.github/workflows/ci.yml` runs on every PR and push to `main`:
+  - ruff and pytest on Python 3.11 and 3.13
+  - a wheel build that must contain the adventures and the rules file, plus a startup smoke test
+  - the web UI's `bun run check` and build
+  - a Docker build and run of the web image
+  - `claude plugin validate`
+  - a check that `plugin/.claude-plugin/plugin.json` and `pyproject.toml` versions match
+- To release: bump `version` in both `pyproject.toml` and `plugin.json`, merge, then `gh release create vX.Y.Z --target main`. Publishing a release runs CI, then PyPI (the tag must equal `v` + the pyproject version) and the ghcr image.
+- Actions are pinned to commit SHAs. Dependabot (`.github/dependabot.yml`) bumps them and the uv, bun and Docker dependencies weekly, after a 7-day cooldown.
+
 ## Important Implementation Details
 
 - **FastMCP Specifics**: Every tool is declared as `@mcp.tool(title=..., annotations=<READ_ONLY|WRITE|WRITE_IDEMPOTENT|DESTRUCTIVE>, tags={...})`; pick the preset that honestly describes what the tool does to the DB. Decorators return the plain function, so tests call tools directly (no `.fn`). Resources declare `mime_type` on the decorator and return `str`; raise `ResourceError` when not found. `tests/test_protocol.py` enforces titles and annotations on every tool.
