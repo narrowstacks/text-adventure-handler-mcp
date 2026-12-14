@@ -26,17 +26,25 @@ An MCP (Model Context Protocol) server that enables AI agents to run interactive
 
 ## Installation
 
+Requires Python 3.11+ and [uv](https://docs.astral.sh/uv/). Built on FastMCP 4 and the MCP Python SDK 2.
+
 ### Quick Start with uvx
 
 The easiest way to use this MCP server is via `uvx`, which fetches and runs the package automatically:
 
 ```bash
-# Run the MCP server
+# Run the MCP server (stdio, for local MCP clients)
 uvx text-adventure-handler-mcp
 
 # With a custom database path
 uvx text-adventure-handler-mcp --db-path /path/to/adventure.db
+
+# Serve over Streamable HTTP instead of stdio
+uvx text-adventure-handler-mcp --transport http --host 127.0.0.1 --port 8000
 ```
+
+Other flags: `--log-level` (logs go to stderr). The database path can also be set with the
+`ADVENTURE_DB_PATH` environment variable; the default is `~/.text-adventure-handler/adventure_handler.db`.
 
 ### Install with pip/uv
 
@@ -249,6 +257,8 @@ This MCP is designed to help the AI act as a competent Game Master (GM). The rec
 | `get_rules(section_name?)`       | Retrieve specific rule sections (guidelines, mechanics, etc.).              |
 | `narrator_thought(...)`          | **CRITICAL**: Log internal thoughts, story status, and plans before acting. |
 | `execute_batch(commands)`        | **CRITICAL**: Execute multiple state-changing tools in one go.              |
+| `list_adventures()`              | List available adventure templates.                                         |
+| `list_sessions(limit?)`          | List recent sessions to resume.                                             |
 | `start_adventure(...)`           | Begin a new game session.                                                   |
 | `continue_adventure(session_id)` | Resume an existing session.                                                 |
 
@@ -259,6 +269,7 @@ This MCP is designed to help the AI act as a competent Game Master (GM). The rec
 | `take_action(...)`  | Perform a general skill check or narrative action. |
 | `combat_round(...)` | Resolve a round of combat (Player vs Enemy).       |
 | `roll_check(...)`   | Make a specific stat check or raw d20 roll.        |
+| `skill_check(...)`  | Deterministic stat-vs-threshold check (no roll), for dialogue and skill gates. |
 | `modify_state(...)` | Modify HP, stats, score, or location.              |
 | `update_quest(...)` | Start, update, or complete quests.                 |
 
@@ -296,6 +307,30 @@ This MCP is designed to help the AI act as a competent Game Master (GM). The rec
 | :------------------------------ | :------------------------------------------------------------------- |
 | `randomize_word(...)`           | Get a random name/place/item from predefined lists or AI generation. |
 | `generate_initial_content(...)` | Helper to generate a custom opening scenario before starting.        |
+
+### Resources and Prompts
+
+Read-only resources (JSON unless noted):
+
+| URI                                   | Contents                                   |
+| :------------------------------------ | :----------------------------------------- |
+| `adventure://prompt/{adventure_id}`   | Adventure prompt template (Markdown)       |
+| `session://state/{session_id}`        | Current player state                       |
+| `session://history/{session_id}`      | Last 100 actions                           |
+| `session://characters/{session_id}`   | NPCs in the session                        |
+| `session://locations/{session_id}`    | Locations in the session                   |
+| `session://items/{session_id}`        | Items in the session                       |
+
+Prompt: `play_adventure(adventure_id?, session_id?)` starts or resumes a narrated game.
+
+### Protocol Notes
+
+- Every tool has a title and MCP annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`,
+  `openWorldHint`), so clients can tell lookups like `get_session_info` apart from state changes
+  like `manage_character(action="delete")`.
+- Failed calls return MCP tool errors (`isError: true`) with a message saying what to fix, for
+  example an unknown session id. They are not success results with an `error` field.
+- The server sends `instructions` on connect telling the client to call `initial_instructions` first.
 
 ## Sample Adventures
 
@@ -450,6 +485,15 @@ modify_state(session_id, action="score", value=100)
 
 # Move to new location
 modify_state(session_id, action="location", value="Hospital")
+```
+
+## Development
+
+```bash
+uv sync                  # install, including dev dependencies
+uv run pytest            # tests (unit + protocol tests through the in-memory MCP client)
+uv run ruff check        # lint
+uv run python -m adventure_handler --db-path /tmp/dev.db   # run against a throwaway DB
 ```
 
 ## License
