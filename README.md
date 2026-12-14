@@ -2,6 +2,8 @@
 
 An MCP (Model Context Protocol) server that enables AI agents to run interactive text adventures with persistent game state, dice-based action resolution, adventure-specific character stats, and dynamic world management.
 
+**Fastest start (Claude Code):** `/plugin install text-adventure-handler --marketplace narrowstacks/text-adventure-handler-mcp`, then `/text-adventure-handler:play`.
+
 ## Features
 
 - **Adventure Management**: Store multiple text adventure templates with customizable prompts
@@ -22,15 +24,18 @@ An MCP (Model Context Protocol) server that enables AI agents to run interactive
   - **Batch Execution**: `execute_batch` allows performing multiple game actions in a single turn for efficiency
   - **Word Randomization**: Predefined or AI-generated word lists for dynamic names and descriptions
 - **Concise MCP Descriptions**: Optimized for AI context usage
+- **Modern MCP**: FastMCP 4, tool titles and safety annotations, structured errors, resources, a `play_adventure` prompt, and stdio or Streamable HTTP transports
+- **Claude Code Plugin**: One-command install from this repo's plugin marketplace, with a narrator `/play` skill
 - **Web UI (optional)**: A read-only companion screen that follows your games live: character sheet, story journal with dice results, quests, inventory, a map of known places, NPC memories, and faction standing
 
 ## Installation
 
-Requires Python 3.11+ and [uv](https://docs.astral.sh/uv/). Built on FastMCP 4 and the MCP Python SDK 2.
+Every option below needs [uv](https://docs.astral.sh/uv/), which fetches a suitable Python
+automatically. Installing with pip instead requires Python 3.11+.
 
 ### Claude Code plugin (recommended)
 
-Install the MCP server and a `/text-adventure-handler:play` skill in one step (requires [uv](https://docs.astral.sh/uv/)):
+Install the MCP server and a `/text-adventure-handler:play` skill in one step:
 
 ```
 /plugin install text-adventure-handler --marketplace narrowstacks/text-adventure-handler-mcp
@@ -161,9 +166,11 @@ bun run check                            # typecheck, lint, and tests
 
 To get a database with sample sessions to look at, `bun run seed /tmp/demo.db` drives the real MCP tools to create one. See [`web/README.md`](web/README.md) for details.
 
-## Claude Desktop Configuration
+## Claude Desktop and Other MCP Clients
 
-To use this MCP server with Claude Desktop, configure it in your settings file:
+Claude Code users should use the [plugin](#claude-code-plugin-recommended) instead.
+
+For Claude Desktop, configure the server in your settings file (other stdio MCP clients take the same command and args):
 
 - **macOS**: `~/Library/Application Support/Claude/claude_desktop_config.json`
 - **Windows**: `%APPDATA%\Claude\claude_desktop_config.json`
@@ -241,6 +248,10 @@ If you have cloned the repository and want to use your local version:
 Completely quit and restart Claude Desktop for the changes to take effect.
 
 ## Quick Start
+
+In Claude Code with the plugin, run `/text-adventure-handler:play` (optionally followed by an
+adventure id such as `noir_detective`, or a session id to resume). In other clients, use the
+server's `play_adventure` prompt, or ask the AI to start a text adventure. Under the hood it does this:
 
 ### 1. Initial Instructions
 
