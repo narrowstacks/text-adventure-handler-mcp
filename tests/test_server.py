@@ -1,14 +1,15 @@
+from unittest.mock import AsyncMock, patch
+
 import pytest
 from fastmcp.exceptions import ToolError
-from unittest.mock import MagicMock, patch
-from adventure_handler.models import Adventure, StatDefinition, WordList, PlayerState, GameSession
+
+from adventure_handler.models import Adventure, GameSession, PlayerState, StatDefinition
 from adventure_handler.server import (
     list_adventures,
-    start_adventure,
-    take_action,
     modify_state,
     skill_check,
-    db as server_db
+    start_adventure,
+    take_action,
 )
 
 # We need to patch the global 'db' object in server.py
@@ -16,11 +17,6 @@ from adventure_handler.server import (
 
 @pytest.fixture
 def mock_db():
-    mock = MagicMock()
-    # Async methods need to return awaitables (Futures) or be AsyncMock
-    # But since we are using MagicMock, we can configure return values to be awaitable if needed,
-    # OR better, use AsyncMock if available (Python 3.8+).
-    from unittest.mock import AsyncMock
     return AsyncMock()
 
 @pytest.mark.asyncio

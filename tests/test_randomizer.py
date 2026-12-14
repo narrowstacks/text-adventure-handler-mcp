@@ -1,11 +1,13 @@
-import pytest
 from unittest.mock import patch
+
+import pytest
+
+from adventure_handler.models import Adventure, StatDefinition, WordList
 from adventure_handler.randomizer import (
-    get_random_word,
     generate_word_prompt,
+    get_random_word,
     process_template,
 )
-from adventure_handler.models import Adventure, WordList, StatDefinition
 
 
 @pytest.fixture

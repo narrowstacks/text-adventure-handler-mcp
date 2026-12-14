@@ -1,11 +1,13 @@
 """FastMCP server for text adventure handler."""
+import asyncio
 import json
 import logging
 import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime
+from functools import cache
 from pathlib import Path
-from typing import Optional, Annotated
+from typing import Annotated
 
 from fastmcp import FastMCP
 from fastmcp.exceptions import ResourceError, ToolError
@@ -13,14 +15,26 @@ from pydantic import BeforeValidator
 
 from . import __version__
 from .database import AdventureDB
-from .json_validator import json_or_dict_validator
-from .models import Adventure, StatDefinition, WordList, Character, Location, Item, InventoryItem, QuestStatus, Memory, StatusEffect, Faction
-from .dice import stat_check
 from .dice import roll_check as dice_roll_check
-from .randomizer import get_random_word, generate_word_prompt, process_template
+from .dice import stat_check
+from .json_validator import json_or_dict_validator
+from .models import (
+    Adventure,
+    Character,
+    Faction,
+    InventoryItem,
+    Item,
+    Location,
+    Memory,
+    QuestStatus,
+    StatDefinition,
+    StatusEffect,
+    WordList,
+)
+from .randomizer import generate_word_prompt, get_random_word, process_template
 
 # Type alias for JSON-validated dictionary parameters
-JsonDict = Annotated[Optional[dict], BeforeValidator(json_or_dict_validator)]
+JsonDict = Annotated[dict | None, BeforeValidator(json_or_dict_validator)]
 
 # Logs go to stderr: on the stdio transport, stdout carries the JSON-RPC stream.
 logger = logging.getLogger("adventure_handler")
@@ -56,6 +70,21 @@ WRITE = {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": Fals
 WRITE_IDEMPOTENT = {**WRITE, "idempotentHint": True}
 DESTRUCTIVE = {**WRITE, "destructiveHint": True}
 
+RULES_PATH = Path(__file__).parent / "prompt_and_rules.json"
+
+
+@cache
+def _rules_text() -> str:
+    if not RULES_PATH.exists():
+        raise ToolError("prompt_and_rules.json not found")
+    return RULES_PATH.read_text(encoding="utf-8")
+
+
+def _load_rules() -> dict:
+    """Parse the bundled rules file (read once). Returns a fresh dict each call."""
+    return json.loads(_rules_text())
+
+
 @mcp.tool(title="Get Instructions", annotations=READ_ONLY, tags={"workflow"})
 async def initial_instructions() -> dict:
     """
@@ -65,13 +94,7 @@ async def initial_instructions() -> dict:
     await db.init_db()  # Ensure DB is ready
     adventures = await db.list_adventures()
 
-    # Load instructions from JSON file
-    file_path = Path(__file__).parent / "prompt_and_rules.json"
-    if not file_path.exists():
-        raise ToolError("prompt_and_rules.json not found")
-
-    with open(file_path, "r", encoding="utf-8") as f:
-        instructions = json.load(f)
+    instructions = _load_rules()
 
     # Add available adventures dynamically
     instructions["available_adventures"] = adventures
@@ -81,7 +104,7 @@ async def initial_instructions() -> dict:
 
 
 @mcp.tool(title="Get Rules", annotations=READ_ONLY, tags={"workflow"})
-async def get_rules(section_name: str = None) -> dict:
+async def get_rules(section_name: str | None = None) -> dict:
     """
     Retrieve enforceable rules. Use this to refresh constraints mid-session.
     Hidden sections ('welcome','drop_context','workflow','features','available_adventures') are blocked.
@@ -89,12 +112,7 @@ async def get_rules(section_name: str = None) -> dict:
     Args:
         section_name: Optional specific section (e.g., "guidelines_and_rules"); omit to fetch all allowed.
     """
-    file_path = Path(__file__).parent / "prompt_and_rules.json"
-    if not file_path.exists():
-        raise ToolError("prompt_and_rules.json not found")
-
-    with open(file_path, "r", encoding="utf-8") as f:
-        all_rules = json.load(f)
+    all_rules = _load_rules()
 
     excluded_sections = ["welcome", "drop_context", "workflow", "features", "available_adventures"] # Also exclude available_adventures
 
@@ -207,7 +225,7 @@ async def execute_batch(session_id: str, commands: list[dict]) -> dict:
             # Tool decorators return the plain function, so call it directly.
             result = await tool_map[tool_name](**args)
             results.append({"tool": tool_name, "result": result})
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - one failing command must not abort the batch
             results.append({"tool": tool_name, "error": str(e), "command_index": i})
 
     return {
@@ -351,12 +369,12 @@ async def continue_adventure(session_id: str) -> dict:
 async def start_adventure(
     adventure_id: str,
     randomize_initial: bool = True,
-    character_name: str = None,
+    character_name: str | None = None,
     roll_stats: bool = False,
     custom_stats: JsonDict = None,
-    generated_story: str = None,
-    generated_locations: list[dict] = None,
-    generated_characters: list[dict] = None,
+    generated_story: str | None = None,
+    generated_locations: list[dict] | None = None,
+    generated_characters: list[dict] | None = None,
 ) -> dict:
     """
     Single entry point to launch a session. Use ONLY after picking adventure_id (or generating custom content).
@@ -441,7 +459,7 @@ async def start_adventure(
                     properties=loc_data.get("properties", {}),
                 )
                 await db.add_location(location)
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - skip a bad generated entity, report it in warnings
                 logger.warning("Failed to create generated location: %s", e)
                 warnings.append(f"Skipped generated location {loc_data.get('name')!r}: {e}")
 
@@ -459,7 +477,7 @@ async def start_adventure(
                     properties=char_data.get("properties", {}),
                 )
                 await db.add_character(character)
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - skip a bad generated entity, report it in warnings
                 logger.warning("Failed to create generated character: %s", e)
                 warnings.append(f"Skipped generated character {char_data.get('name')!r}: {e}")
 
@@ -492,7 +510,7 @@ async def get_session_info(
     session_id: str,
     include_state: bool = True,
     include_history: bool = False,
-    include_character_memories: str = None,
+    include_character_memories: str | None = None,
     history_limit: int = 20,
     memory_limit: int = 10,
     include_nearby_characters: bool = False,
@@ -568,7 +586,7 @@ async def get_session_info(
 
 
 @mcp.tool(title="Take Action", annotations=WRITE, tags={"action"})
-async def take_action(session_id: str, action: str, stat_name: str = None, difficulty_class: int = 10) -> dict:
+async def take_action(session_id: str, action: str, stat_name: str | None = None, difficulty_class: int = 10) -> dict:
     """
     Log a player action and resolve an optional check. Call this for narrative actions that may fail.
     You narrate the outcome using the returned success flag and dice_roll—do not invent a roll yourself.
@@ -580,7 +598,7 @@ async def take_action(session_id: str, action: str, stat_name: str = None, diffi
     # Perform dice check if stat is used
     if stat_name:
         # Case-insensitive lookup
-        stat_key = next((k for k in session.state.stats.keys() if k.lower() == stat_name.lower()), None)
+        stat_key = next((k for k in session.state.stats if k.lower() == stat_name.lower()), None)
         
         if not stat_key:
             raise ToolError(f"Stat '{stat_name}' not found in this adventure")
@@ -593,8 +611,9 @@ async def take_action(session_id: str, action: str, stat_name: str = None, diffi
         success = True
 
     # Record action
-    from .models import Action as ActionModel
     from datetime import datetime
+
+    from .models import Action as ActionModel
     
     action_record = ActionModel(
         session_id=session_id,
@@ -648,7 +667,7 @@ async def combat_round(
         raise ToolError(f"Session {session_id} not found")
     
     # Case-insensitive lookup
-    stat_key = next((k for k in session.state.stats.keys() if k.lower() == attack_stat.lower()), None)
+    stat_key = next((k for k in session.state.stats if k.lower() == attack_stat.lower()), None)
     
     if not stat_key:
         raise ToolError(f"Stat '{attack_stat}' not found")
@@ -694,10 +713,10 @@ async def combat_round(
 async def update_quest(
     session_id: str,
     quest_id: str,
-    title: str = None,
-    status: str = None, # active, completed, failed
-    new_objective: str = None,
-    complete_objective: str = None
+    title: str | None = None,
+    status: str | None = None, # active, completed, failed
+    new_objective: str | None = None,
+    complete_objective: str | None = None
 ) -> dict:
     """
     Strict quest control. Start a quest by providing title, or update status/objectives on an existing id.
@@ -734,10 +753,13 @@ async def update_quest(
         quest.objectives.append(new_objective)
         updates.append("Added objective")
         
-    if complete_objective and complete_objective in quest.objectives:
-        if complete_objective not in quest.completed_objectives:
-            quest.completed_objectives.append(complete_objective)
-            updates.append("Completed objective")
+    if (
+        complete_objective
+        and complete_objective in quest.objectives
+        and complete_objective not in quest.completed_objectives
+    ):
+        quest.completed_objectives.append(complete_objective)
+        updates.append("Completed objective")
 
     await db.update_player_state(session_id, session.state)
     return {"message": "Quest updated", "updates": updates, "quest": quest.model_dump()}
@@ -774,7 +796,7 @@ async def interact_npc(session_id: str, npc_name: str, sentiment_change: int) ->
 
 
 @mcp.tool(title="Roll Check", annotations=READ_ONLY, tags={"action"})
-async def roll_check(session_id: str, stat_name: str = None, difficulty_class: int = 10) -> dict:
+async def roll_check(session_id: str, stat_name: str | None = None, difficulty_class: int = 10) -> dict:
     """Quick d20/stat check. Call before risky moves; don't fake probabilities."""
     session = await db.get_session(session_id)
     if not session:
@@ -782,7 +804,7 @@ async def roll_check(session_id: str, stat_name: str = None, difficulty_class: i
 
     if stat_name:
         # Case-insensitive lookup
-        stat_key = next((k for k in session.state.stats.keys() if k.lower() == stat_name.lower()), None)
+        stat_key = next((k for k in session.state.stats if k.lower() == stat_name.lower()), None)
         
         if not stat_key:
             raise ToolError(f"Stat '{stat_name}' not found")
@@ -800,7 +822,7 @@ async def skill_check(
     action: str,
     stat_name: str,
     threshold: int,
-    reason: str = None
+    reason: str | None = None
 ) -> dict:
     """
     Resolve an action based purely on the player's stat value vs a threshold—no dice roll.
@@ -831,7 +853,7 @@ async def skill_check(
 
     # Case-insensitive stat lookup
     stat_key = next(
-        (k for k in session.state.stats.keys() if k.lower() == stat_name.lower()),
+        (k for k in session.state.stats if k.lower() == stat_name.lower()),
         None
     )
     if not stat_key:
@@ -842,8 +864,9 @@ async def skill_check(
     margin = stat_value - threshold
 
     # Record action to history
-    from .models import Action as ActionModel
     from datetime import datetime
+
+    from .models import Action as ActionModel
 
     action_record = ActionModel(
         session_id=session_id,
@@ -893,9 +916,9 @@ async def skill_check(
 async def modify_state(
     session_id: str,
     action: str,
-    value: int | str = None,
-    stat_name: str = None,
-    reason: str = None
+    value: int | str | None = None,
+    stat_name: str | None = None,
+    reason: str | None = None
 ) -> dict:
     """
     The ONLY tool for HP, stat, score, or location changes. Call immediately after outcomes—never edit state in prose.
@@ -950,7 +973,7 @@ async def modify_state(
             raise ToolError("value must be an integer for stat action")
 
         # Case-insensitive lookup
-        stat_key = next((k for k in session.state.stats.keys() if k.lower() == stat_name.lower()), None)
+        stat_key = next((k for k in session.state.stats if k.lower() == stat_name.lower()), None)
 
         if not stat_key:
             raise ToolError(f"Stat '{stat_name}' not found")
@@ -1023,7 +1046,7 @@ async def modify_state(
 async def manage_inventory(
     session_id: str,
     action: str,
-    item_name: str = None,
+    item_name: str | None = None,
     quantity: int = 1,
     properties: JsonDict = None
 ) -> dict:
@@ -1186,7 +1209,7 @@ async def manage_inventory(
 async def randomize_word(
     session_id: str,
     word_list_name: str,
-    category_name: str = None,
+    category_name: str | None = None,
     use_predefined: bool = True,
 ) -> dict:
     """
@@ -1229,10 +1252,10 @@ async def randomize_word(
 async def manage_summary(
     session_id: str,
     action: str,
-    summary: str = None,
-    key_events: list[str] = None,
-    character_changes: list[str] = None,
-    summary_id: str = None
+    summary: str | None = None,
+    key_events: list[str] | None = None,
+    character_changes: list[str] | None = None,
+    summary_id: str | None = None
 ) -> dict:
     """
     Maintain concise session summaries. Create after major beats; fetch for recaps instead of rereading history.
@@ -1462,7 +1485,7 @@ def play_adventure(adventure_id: str | None = None, session_id: str | None = Non
     )
 
 
-async def _add_memory_to_character(character: Character, description: str, type: str, importance: int, related_entities: list[str] = None, tags: list[str] = None):
+async def _add_memory_to_character(character: Character, description: str, type: str, importance: int, related_entities: list[str] | None = None, tags: list[str] | None = None):
     """Helper to add a memory to a character and save it."""
     memory = Memory(
         id=str(uuid.uuid4()),
@@ -1486,7 +1509,7 @@ async def _add_memory_to_character(character: Character, description: str, type:
 
 
 @mcp.tool(title="Record Event", annotations=WRITE, tags={"memory"})
-async def record_event(session_id: str, event_description: str, location: str = None, importance: int = 1, tags: list[str] = None) -> dict:
+async def record_event(session_id: str, event_description: str, location: str | None = None, importance: int = 1, tags: list[str] | None = None) -> dict:
     """
     Mandatory after any public, notable event. Writes memories to all witnesses at the location.
     Keep description tight but complete; tag it for future recall (e.g., ["hostile","magic"]).
@@ -1513,7 +1536,7 @@ async def record_event(session_id: str, event_description: str, location: str = 
 
 
 @mcp.tool(title="Add Character Memory", annotations=WRITE, tags={"memory"})
-async def add_character_memory(session_id: str, character_name: str, description: str, type: str = "rumor", importance: int = 1, tags: list[str] = None) -> dict:
+async def add_character_memory(session_id: str, character_name: str, description: str, type: str = "rumor", importance: int = 1, tags: list[str] | None = None) -> dict:
     """
     Plant a targeted memory in one NPC (whisper, rumor, note). Do NOT use for public events—use record_event instead.
     Type: observation | interaction | rumor. Keep wording short and factual.
@@ -2377,8 +2400,7 @@ async def load_sample_adventures():
 
     for file_path in adventures_dir.glob("*.json"):
         try:
-            with open(file_path, "r", encoding="utf-8") as f:
-                adv_data = json.load(f)
+            adv_data = json.loads(await asyncio.to_thread(file_path.read_text, encoding="utf-8"))
 
             required_fields = ["id", "title", "description", "prompt", "stats", "word_lists", "initial_location", "initial_story"]
             if not all(key in adv_data for key in required_fields):
@@ -2393,5 +2415,5 @@ async def load_sample_adventures():
             adventure = Adventure(stats=stats, word_lists=word_lists, **adv_data)
             await db.add_adventure(adventure)
             logger.info("Loaded adventure: %s (%s)", adventure.title, adventure.id)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - one bad adventure file must not stop startup
             logger.error("Error loading adventure from %s: %s", file_path.name, e)

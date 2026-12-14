@@ -26,7 +26,7 @@ if ".text-adventure-handler" in OUT.parts:
 
 os.environ["ADVENTURE_DB_PATH"] = str(OUT)
 
-import adventure_handler.server as srv  # noqa: E402
+import adventure_handler.server as srv
 
 PACE = float(os.environ.get("SEED_PACE", "1.05"))
 

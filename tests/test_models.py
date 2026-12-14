@@ -1,12 +1,9 @@
-from adventure_handler.models import (
-    StatDefinition,
-    PlayerState,
-    DiceRoll,
-    GameSession
-)
 from datetime import datetime
+
 import pytest
 from pydantic import ValidationError
+
+from adventure_handler.models import DiceRoll, GameSession, PlayerState, StatDefinition
 
 
 def test_stat_definition_defaults():
