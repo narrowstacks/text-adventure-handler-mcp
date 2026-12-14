@@ -1,0 +1,15 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "text-adventure-handler",
+  "description": "Persistent, dice-driven text adventures for Claude, narrated through MCP tools.",
+  "owner": { "name": "narrowstacks" },
+  "plugins": [
+    {
+      "name": "text-adventure-handler",
+      "source": "./plugin",
+      "description": "Text adventure MCP server (persistent state, dice, NPC memory) plus a /play skill that runs Claude as the narrator.",
+      "category": "games",
+      "tags": ["mcp", "games", "text-adventure", "interactive-fiction"]
+    }
+  ]
+}
