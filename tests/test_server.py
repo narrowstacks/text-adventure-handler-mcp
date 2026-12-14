@@ -1,4 +1,5 @@
 import pytest
+from fastmcp.exceptions import ToolError
 from unittest.mock import MagicMock, patch
 from adventure_handler.models import Adventure, StatDefinition, WordList, PlayerState, GameSession
 from adventure_handler.server import (
@@ -26,7 +27,7 @@ def mock_db():
 async def test_list_adventures(mock_db):
     with patch("adventure_handler.server.db", mock_db):
         mock_db.list_adventures.return_value = [{"id": "adv1", "title": "Test"}]
-        result = await list_adventures.fn()
+        result = await list_adventures()
         assert len(result) == 1
         assert result[0]["id"] == "adv1"
 
@@ -63,7 +64,7 @@ async def test_start_adventure_success(mock_db):
         )
         mock_db.get_session.return_value = session
 
-        result = await start_adventure.fn(adventure_id="adv1")
+        result = await start_adventure(adventure_id="adv1")
         
         assert "session_id" in result
         assert result["title"] == "Test"
@@ -91,7 +92,7 @@ async def test_take_action(mock_db):
         mock_db.get_session.return_value = session
         
         # Test action without stat check
-        result = await take_action.fn(session_id="sess1", action="Look around")
+        result = await take_action(session_id="sess1", action="Look around")
         assert result["success"] is True
         assert result["action"] == "Look around"
         
@@ -104,7 +105,7 @@ async def test_take_action(mock_db):
             mock_stat_check.return_value.success = True
             mock_stat_check.return_value.model_dump.return_value = {"success": True}
             
-            result = await take_action.fn(session_id="sess1", action="Lift rock", stat_name="Str")
+            result = await take_action(session_id="sess1", action="Lift rock", stat_name="Str")
             assert result["success"] is True
             mock_stat_check.assert_called()
 
@@ -132,14 +133,14 @@ async def test_take_action_case_insensitive(mock_db):
             mock_stat_check.return_value.model_dump.return_value = {"success": True}
             
             # Test with lowercase "strength"
-            result = await take_action.fn(session_id="sess1", action="Lift rock", stat_name="strength")
+            result = await take_action(session_id="sess1", action="Lift rock", stat_name="strength")
             
             # Should NOT return error
             assert "error" not in result
             assert result["success"] is True
             
             # Test with UPPERCASE "STRENGTH"
-            result = await take_action.fn(session_id="sess1", action="Lift rock", stat_name="STRENGTH")
+            result = await take_action(session_id="sess1", action="Lift rock", stat_name="STRENGTH")
             assert "error" not in result
             assert result["success"] is True
 
@@ -165,7 +166,7 @@ async def test_modify_state_hp(mock_db):
         mock_db.get_session.return_value = session
 
         # Heal using modify_state
-        result = await modify_state.fn(session_id="sess1", action="hp", value=3)
+        result = await modify_state(session_id="sess1", action="hp", value=3)
         assert result["success"] is True
         assert result["action"] == "hp"
         assert result["new_hp"] == 8
@@ -193,7 +194,7 @@ async def test_modify_state_score(mock_db):
         )
         mock_db.get_session.return_value = session
 
-        result = await modify_state.fn(session_id="sess1", action="score", value=50)
+        result = await modify_state(session_id="sess1", action="score", value=50)
         assert result["success"] is True
         assert result["action"] == "score"
         assert result["new_score"] == 150
@@ -217,7 +218,7 @@ async def test_modify_state_location(mock_db):
         )
         mock_db.get_session.return_value = session
 
-        result = await modify_state.fn(session_id="sess1", action="location", value="Town Square")
+        result = await modify_state(session_id="sess1", action="location", value="Town Square")
         assert result["success"] is True
         assert result["action"] == "location"
         assert result["new_location"] == "Town Square"
@@ -245,7 +246,7 @@ async def test_skill_check_success(mock_db):
         )
         mock_db.get_session.return_value = session
 
-        result = await skill_check.fn(
+        result = await skill_check(
             session_id="sess1",
             action="Persuade the guard to let you pass",
             stat_name="Charisma",
@@ -280,7 +281,7 @@ async def test_skill_check_failure(mock_db):
         )
         mock_db.get_session.return_value = session
 
-        result = await skill_check.fn(
+        result = await skill_check(
             session_id="sess1",
             action="Decipher the ancient runes",
             stat_name="Intelligence",
@@ -314,7 +315,7 @@ async def test_skill_check_exact_threshold(mock_db):
         )
         mock_db.get_session.return_value = session
 
-        result = await skill_check.fn(
+        result = await skill_check(
             session_id="sess1",
             action="Force open the rusty door",
             stat_name="Strength",
@@ -343,15 +344,13 @@ async def test_skill_check_invalid_stat(mock_db):
         )
         mock_db.get_session.return_value = session
 
-        result = await skill_check.fn(
-            session_id="sess1",
-            action="Cast a spell",
-            stat_name="Magic",
-            threshold=10
-        )
-
-        assert "error" in result
-        assert "Magic" in result["error"]
+        with pytest.raises(ToolError, match="Magic"):
+            await skill_check(
+                session_id="sess1",
+                action="Cast a spell",
+                stat_name="Magic",
+                threshold=10
+            )
 
 
 @pytest.mark.asyncio
@@ -374,7 +373,7 @@ async def test_skill_check_case_insensitive(mock_db):
         mock_db.get_session.return_value = session
 
         # Use lowercase stat name
-        result = await skill_check.fn(
+        result = await skill_check(
             session_id="sess1",
             action="Haggle for a better price",
             stat_name="charisma",  # lowercase
@@ -404,7 +403,7 @@ async def test_skill_check_logs_action(mock_db):
         )
         mock_db.get_session.return_value = session
 
-        await skill_check.fn(
+        await skill_check(
             session_id="sess1",
             action="Sense the trap",
             stat_name="Wisdom",

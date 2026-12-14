@@ -1,15 +1,17 @@
 """FastMCP server for text adventure handler."""
 import json
+import logging
 import uuid
-import asyncio
+from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import Optional, Annotated
 
 from fastmcp import FastMCP
-from fastmcp.resources import Resource
+from fastmcp.exceptions import ResourceError, ToolError
 from pydantic import BeforeValidator
 
+from . import __version__
 from .database import AdventureDB
 from .json_validator import json_or_dict_validator
 from .models import Adventure, StatDefinition, WordList, Character, Location, Item, InventoryItem, QuestStatus, Memory, StatusEffect, Faction
@@ -20,11 +22,41 @@ from .randomizer import get_random_word, generate_word_prompt, process_template
 # Type alias for JSON-validated dictionary parameters
 JsonDict = Annotated[Optional[dict], BeforeValidator(json_or_dict_validator)]
 
-# Initialize FastMCP server
-mcp = FastMCP("Text Adventure Handler MCP")
+# Logs go to stderr: on the stdio transport, stdout carries the JSON-RPC stream.
+logger = logging.getLogger("adventure_handler")
+
+SERVER_INSTRUCTIONS = """\
+Runs persistent, dice-driven text adventures. You are the narrator.
+Call initial_instructions first: it returns the required workflow, rules, and adventure catalog.
+Then either list_sessions + continue_adventure to resume, or start_adventure to begin.
+All game state lives on the server: change it only through tools, never through narration alone.
+Tool failures come back as errors (isError); read the message and recover in-story."""
+
 db = AdventureDB()
 
-@mcp.tool()
+
+@asynccontextmanager
+async def lifespan(server: FastMCP):
+    """Create the schema and load bundled adventures once, before serving requests."""
+    await load_sample_adventures()
+    yield
+
+
+mcp = FastMCP(
+    "Text Adventure Handler",
+    instructions=SERVER_INSTRUCTIONS,
+    version=__version__,
+    lifespan=lifespan,
+)
+
+# Annotation presets (MCP tool hints). Every tool here only touches the local game DB,
+# so none are open-world.
+READ_ONLY = {"readOnlyHint": True, "openWorldHint": False}
+WRITE = {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False, "openWorldHint": False}
+WRITE_IDEMPOTENT = {**WRITE, "idempotentHint": True}
+DESTRUCTIVE = {**WRITE, "destructiveHint": True}
+
+@mcp.tool(title="Get Instructions", annotations=READ_ONLY, tags={"workflow"})
 async def initial_instructions() -> dict:
     """
     Call this FIRST. Returns the required workflow, rules, and current adventure catalog.
@@ -36,7 +68,7 @@ async def initial_instructions() -> dict:
     # Load instructions from JSON file
     file_path = Path(__file__).parent / "prompt_and_rules.json"
     if not file_path.exists():
-        return {"error": "prompt_and_rules.json not found"}
+        raise ToolError("prompt_and_rules.json not found")
 
     with open(file_path, "r", encoding="utf-8") as f:
         instructions = json.load(f)
@@ -48,7 +80,7 @@ async def initial_instructions() -> dict:
 
 
 
-@mcp.tool()
+@mcp.tool(title="Get Rules", annotations=READ_ONLY, tags={"workflow"})
 async def get_rules(section_name: str = None) -> dict:
     """
     Retrieve enforceable rules. Use this to refresh constraints mid-session.
@@ -59,7 +91,7 @@ async def get_rules(section_name: str = None) -> dict:
     """
     file_path = Path(__file__).parent / "prompt_and_rules.json"
     if not file_path.exists():
-        return {"error": "prompt_and_rules.json not found"}
+        raise ToolError("prompt_and_rules.json not found")
 
     with open(file_path, "r", encoding="utf-8") as f:
         all_rules = json.load(f)
@@ -68,16 +100,16 @@ async def get_rules(section_name: str = None) -> dict:
 
     if section_name:
         if section_name in excluded_sections:
-            return {"error": f"Section '{section_name}' is not accessible via this tool."}
+            raise ToolError(f"Section '{section_name}' is not accessible via this tool.")
         if section_name in all_rules:
             return {section_name: all_rules[section_name]}
         else:
-            return {"error": f"Section '{section_name}' not found."}
+            raise ToolError(f"Section '{section_name}' not found.")
     else:
         eligible_rules = {k: v for k, v in all_rules.items() if k not in excluded_sections}
         return eligible_rules
 
-@mcp.tool()
+@mcp.tool(title="Log Narrator Thought", annotations=WRITE, tags={"workflow"})
 async def narrator_thought(
     session_id: str,
     thought: str,
@@ -99,7 +131,7 @@ async def narrator_thought(
     
     session = await db.get_session(session_id)
     if not session:
-        return {"error": f"Session {session_id} not found"}
+        raise ToolError(f"Session {session_id} not found")
 
     thought_entry = NarratorThought(
         id=str(uuid.uuid4()),
@@ -118,7 +150,7 @@ async def narrator_thought(
     }
 
 
-@mcp.tool()
+@mcp.tool(title="Execute Batch", annotations=DESTRUCTIVE, tags={"workflow"})
 async def execute_batch(session_id: str, commands: list[dict]) -> dict:
     """
     Chain multiple ACTION-ONLY tool calls—no narration between them. Use to apply mechanical updates quickly.
@@ -172,13 +204,8 @@ async def execute_batch(session_id: str, commands: list[dict]) -> dict:
             args["session_id"] = session_id
             
         try:
-            # Call the tool function directly
-            # FastMCP tools are callable wrappers, but we need the underlying function
-            func = tool_map[tool_name]
-            if hasattr(func, "fn"):
-                 result = await func.fn(**args)
-            else:
-                 result = await func(**args)
+            # Tool decorators return the plain function, so call it directly.
+            result = await tool_map[tool_name](**args)
             results.append({"tool": tool_name, "result": result})
         except Exception as e:
             results.append({"tool": tool_name, "error": str(e), "command_index": i})
@@ -191,13 +218,13 @@ async def execute_batch(session_id: str, commands: list[dict]) -> dict:
 
 
 
-@mcp.tool()
+@mcp.tool(title="List Adventures", annotations=READ_ONLY, tags={"session"})
 async def list_adventures() -> list[dict]:
     """Quick catalog of adventures. Call before start_adventure to pick a valid id."""
     return await db.list_adventures()
 
 
-@mcp.tool()
+@mcp.tool(title="List Sessions", annotations=READ_ONLY, tags={"session"})
 async def list_sessions(limit: int = 20) -> list[dict]:
     """
     List recent sessions to resume. Use this instead of guessing a session_id.
@@ -205,7 +232,7 @@ async def list_sessions(limit: int = 20) -> list[dict]:
     return await db.list_sessions(limit)
 
 
-@mcp.tool()
+@mcp.tool(title="Generate Opening Prompt", annotations=READ_ONLY, tags={"session"})
 async def generate_initial_content(adventure_id: str) -> dict:
     """
     Use when you want to replace the canned opening. Returns a strict JSON prompt so YOU can author
@@ -216,10 +243,9 @@ async def generate_initial_content(adventure_id: str) -> dict:
 
     adventure = await db.get_adventure(adventure_id)
     if not adventure:
-        return {
-            "error": f"Adventure {adventure_id} not found",
-            "suggestion": "Use list_adventures() to see available adventures"
-        }
+        raise ToolError(
+            f"Adventure {adventure_id} not found. Use list_adventures() to see available adventures."
+        )
 
     # Extract word list info for generation guidance
     word_lists_info = []
@@ -285,21 +311,20 @@ Generate only valid JSON, no markdown formatting or extra text."""
     }
 
 
-@mcp.tool()
+@mcp.tool(title="Continue Adventure", annotations=WRITE_IDEMPOTENT, tags={"session"})
 async def continue_adventure(session_id: str) -> dict:
     """
     Resume an existing session. Use immediately after list_sessions to pull live state and history.
     """
     session = await db.get_session(session_id)
     if not session:
-        return {
-            "error": f"Session {session_id} not found",
-            "suggestion": "Use list_sessions() to see available sessions"
-        }
+        raise ToolError(
+            f"Session {session_id} not found. Use list_sessions() to see available sessions."
+        )
 
     adventure = await db.get_adventure(session.adventure_id)
     if not adventure:
-        return {"error": f"Adventure {session.adventure_id} not found for this session"}
+        raise ToolError(f"Adventure {session.adventure_id} not found for this session")
 
     # Update last_played timestamp
     await db.update_last_played(session_id)
@@ -322,7 +347,7 @@ async def continue_adventure(session_id: str) -> dict:
     }
 
 
-@mcp.tool()
+@mcp.tool(title="Start Adventure", annotations=WRITE, tags={"session"})
 async def start_adventure(
     adventure_id: str,
     randomize_initial: bool = True,
@@ -348,11 +373,11 @@ async def start_adventure(
     await db.init_db()
 
     if not await db.get_adventure(adventure_id):
-        return {"error": f"Adventure {adventure_id} not found"}
+        raise ToolError(f"Adventure {adventure_id} not found")
 
     session_id = str(uuid.uuid4())
     if not await db.create_session(session_id, adventure_id):
-        return {"error": "Failed to create session"}
+        raise ToolError("Failed to create session")
 
     session = await db.get_session(session_id)
     adventure = await db.get_adventure(adventure_id)
@@ -401,6 +426,8 @@ async def start_adventure(
     session.state.location = initial_location
     await db.update_player_state(session_id, session.state)
 
+    warnings = []
+
     # Create generated locations if provided
     if generated_locations:
         for loc_data in generated_locations:
@@ -415,7 +442,8 @@ async def start_adventure(
                 )
                 await db.add_location(location)
             except Exception as e:
-                print(f"Warning: Failed to create location: {e}")
+                logger.warning("Failed to create generated location: %s", e)
+                warnings.append(f"Skipped generated location {loc_data.get('name')!r}: {e}")
 
     # Create generated characters if provided
     if generated_characters:
@@ -432,7 +460,8 @@ async def start_adventure(
                 )
                 await db.add_character(character)
             except Exception as e:
-                print(f"Warning: Failed to create character: {e}")
+                logger.warning("Failed to create generated character: %s", e)
+                warnings.append(f"Skipped generated character {char_data.get('name')!r}: {e}")
 
     result = {
         "session_id": session_id,
@@ -452,10 +481,13 @@ async def start_adventure(
     if generated_locations:
         result["generated_locations"] = len(generated_locations)
 
+    if warnings:
+        result["warnings"] = warnings
+
     return result
 
 
-@mcp.tool()
+@mcp.tool(title="Get Session Info", annotations=READ_ONLY, tags={"info"})
 async def get_session_info(
     session_id: str,
     include_state: bool = True,
@@ -475,7 +507,7 @@ async def get_session_info(
     """
     session = await db.get_session(session_id)
     if not session:
-        return {"error": f"Session {session_id} not found"}
+        raise ToolError(f"Session {session_id} not found")
 
     result = {"session_id": session_id}
 
@@ -535,7 +567,7 @@ async def get_session_info(
     return result
 
 
-@mcp.tool()
+@mcp.tool(title="Take Action", annotations=WRITE, tags={"action"})
 async def take_action(session_id: str, action: str, stat_name: str = None, difficulty_class: int = 10) -> dict:
     """
     Log a player action and resolve an optional check. Call this for narrative actions that may fail.
@@ -543,7 +575,7 @@ async def take_action(session_id: str, action: str, stat_name: str = None, diffi
     """
     session = await db.get_session(session_id)
     if not session:
-        return {"error": f"Session {session_id} not found"}
+        raise ToolError(f"Session {session_id} not found")
 
     # Perform dice check if stat is used
     if stat_name:
@@ -551,7 +583,7 @@ async def take_action(session_id: str, action: str, stat_name: str = None, diffi
         stat_key = next((k for k in session.state.stats.keys() if k.lower() == stat_name.lower()), None)
         
         if not stat_key:
-            return {"error": f"Stat '{stat_name}' not found in this adventure"}
+            raise ToolError(f"Stat '{stat_name}' not found in this adventure")
 
         stat_value = session.state.stats[stat_key]
         roll_result = stat_check(stat_value, difficulty_class)
@@ -594,7 +626,7 @@ async def take_action(session_id: str, action: str, stat_name: str = None, diffi
     }
 
 
-@mcp.tool()
+@mcp.tool(title="Combat Round", annotations=WRITE, tags={"action"})
 async def combat_round(
     session_id: str,
     target_name: str,
@@ -613,13 +645,13 @@ async def combat_round(
     """
     session = await db.get_session(session_id)
     if not session:
-        return {"error": f"Session {session_id} not found"}
+        raise ToolError(f"Session {session_id} not found")
     
     # Case-insensitive lookup
     stat_key = next((k for k in session.state.stats.keys() if k.lower() == attack_stat.lower()), None)
     
     if not stat_key:
-        return {"error": f"Stat '{attack_stat}' not found"}
+        raise ToolError(f"Stat '{attack_stat}' not found")
 
     # Player Attack
     stat_value = session.state.stats[stat_key]
@@ -658,7 +690,7 @@ async def combat_round(
     }
 
 
-@mcp.tool()
+@mcp.tool(title="Update Quest", annotations=WRITE_IDEMPOTENT, tags={"quest"})
 async def update_quest(
     session_id: str,
     quest_id: str,
@@ -673,7 +705,7 @@ async def update_quest(
     """
     session = await db.get_session(session_id)
     if not session:
-        return {"error": f"Session {session_id} not found"}
+        raise ToolError(f"Session {session_id} not found")
 
     quest = next((q for q in session.state.quests if q.id == quest_id), None)
     
@@ -691,7 +723,7 @@ async def update_quest(
         return {"message": f"Quest '{title}' started.", "quest": quest.model_dump()}
     
     if not quest:
-        return {"error": f"Quest {quest_id} not found"}
+        raise ToolError(f"Quest {quest_id} not found")
 
     updates = []
     if status:
@@ -711,7 +743,7 @@ async def update_quest(
     return {"message": "Quest updated", "updates": updates, "quest": quest.model_dump()}
 
 
-@mcp.tool()
+@mcp.tool(title="Adjust NPC Relationship", annotations=WRITE, tags={"character"})
 async def interact_npc(session_id: str, npc_name: str, sentiment_change: int) -> dict:
     """
     Adjust NPC relationship score. sentiment_change must reflect the last interaction; negative for harm.
@@ -719,7 +751,7 @@ async def interact_npc(session_id: str, npc_name: str, sentiment_change: int) ->
     """
     session = await db.get_session(session_id)
     if not session:
-        return {"error": f"Session {session_id} not found"}
+        raise ToolError(f"Session {session_id} not found")
         
     current = session.state.relationships.get(npc_name, 0)
     new_val = max(-100, min(100, current + sentiment_change))
@@ -741,19 +773,19 @@ async def interact_npc(session_id: str, npc_name: str, sentiment_change: int) ->
     }
 
 
-@mcp.tool()
+@mcp.tool(title="Roll Check", annotations=READ_ONLY, tags={"action"})
 async def roll_check(session_id: str, stat_name: str = None, difficulty_class: int = 10) -> dict:
     """Quick d20/stat check. Call before risky moves; don't fake probabilities."""
     session = await db.get_session(session_id)
     if not session:
-        return {"error": f"Session {session_id} not found"}
+        raise ToolError(f"Session {session_id} not found")
 
     if stat_name:
         # Case-insensitive lookup
         stat_key = next((k for k in session.state.stats.keys() if k.lower() == stat_name.lower()), None)
         
         if not stat_key:
-            return {"error": f"Stat '{stat_name}' not found"}
+            raise ToolError(f"Stat '{stat_name}' not found")
         stat_value = session.state.stats[stat_key]
         result = stat_check(stat_value, difficulty_class)
     else:
@@ -762,7 +794,7 @@ async def roll_check(session_id: str, stat_name: str = None, difficulty_class: i
     return result.model_dump()
 
 
-@mcp.tool()
+@mcp.tool(title="Skill Check", annotations=WRITE, tags={"action"})
 async def skill_check(
     session_id: str,
     action: str,
@@ -795,7 +827,7 @@ async def skill_check(
     """
     session = await db.get_session(session_id)
     if not session:
-        return {"error": f"Session {session_id} not found"}
+        raise ToolError(f"Session {session_id} not found")
 
     # Case-insensitive stat lookup
     stat_key = next(
@@ -803,7 +835,7 @@ async def skill_check(
         None
     )
     if not stat_key:
-        return {"error": f"Stat '{stat_name}' not found in this adventure"}
+        raise ToolError(f"Stat '{stat_name}' not found in this adventure")
 
     stat_value = session.state.stats[stat_key]
     success = stat_value >= threshold
@@ -857,7 +889,7 @@ async def skill_check(
     }
 
 
-@mcp.tool()
+@mcp.tool(title="Modify Player State", annotations=DESTRUCTIVE, tags={"state"})
 async def modify_state(
     session_id: str,
     action: str,
@@ -876,7 +908,7 @@ async def modify_state(
     """
     session = await db.get_session(session_id)
     if not session:
-        return {"error": f"Session {session_id} not found"}
+        raise ToolError(f"Session {session_id} not found")
 
     # Attempt to coerce numeric string values for numeric actions
     if action in ["hp", "stat", "score"] and isinstance(value, str):
@@ -888,9 +920,9 @@ async def modify_state(
 
     if action == "hp":
         if value is None:
-            return {"error": "value required for hp action (amount to heal/damage)"}
+            raise ToolError("value required for hp action (amount to heal/damage)")
         if not isinstance(value, int):
-            return {"error": "value must be an integer for hp action"}
+            raise ToolError("value must be an integer for hp action")
 
         old_hp = session.state.hp
         new_hp = session.state.hp + value
@@ -911,17 +943,17 @@ async def modify_state(
 
     elif action == "stat":
         if not stat_name:
-            return {"error": "stat_name required for stat action"}
+            raise ToolError("stat_name required for stat action")
         if value is None:
-            return {"error": "value required for stat action (amount to change)"}
+            raise ToolError("value required for stat action (amount to change)")
         if not isinstance(value, int):
-            return {"error": "value must be an integer for stat action"}
+            raise ToolError("value must be an integer for stat action")
 
         # Case-insensitive lookup
         stat_key = next((k for k in session.state.stats.keys() if k.lower() == stat_name.lower()), None)
 
         if not stat_key:
-            return {"error": f"Stat '{stat_name}' not found"}
+            raise ToolError(f"Stat '{stat_name}' not found")
 
         adventure = await db.get_adventure(session.adventure_id)
         stat_def = next((s for s in adventure.stats if s.name.lower() == stat_key.lower()), None)
@@ -949,9 +981,9 @@ async def modify_state(
 
     elif action == "score":
         if value is None:
-            return {"error": "value required for score action (points to add/subtract)"}
+            raise ToolError("value required for score action (points to add/subtract)")
         if not isinstance(value, int):
-            return {"error": "value must be an integer for score action"}
+            raise ToolError("value must be an integer for score action")
 
         old_score = session.state.score
         session.state.score += value
@@ -967,9 +999,9 @@ async def modify_state(
 
     elif action == "location":
         if value is None:
-            return {"error": "value required for location action (new location name)"}
+            raise ToolError("value required for location action (new location name)")
         if not isinstance(value, str):
-            return {"error": "value must be a string for location action"}
+            raise ToolError("value must be a string for location action")
 
         old_location = session.state.location
         session.state.location = value
@@ -984,10 +1016,10 @@ async def modify_state(
         }
 
     else:
-        return {"error": f"Unknown action: {action}. Valid actions: hp, stat, score, location"}
+        raise ToolError(f"Unknown action: {action}. Valid actions: hp, stat, score, location")
 
 
-@mcp.tool()
+@mcp.tool(title="Manage Inventory", annotations=DESTRUCTIVE, tags={"state"})
 async def manage_inventory(
     session_id: str,
     action: str,
@@ -1003,11 +1035,11 @@ async def manage_inventory(
     """
     session = await db.get_session(session_id)
     if not session:
-        return {"error": f"Session {session_id} not found"}
+        raise ToolError(f"Session {session_id} not found")
 
     if action == "add":
         if not item_name:
-            return {"error": "item_name required for add action"}
+            raise ToolError("item_name required for add action")
 
         # Check if item already exists
         existing = next((i for i in session.state.inventory if i.name == item_name), None)
@@ -1035,11 +1067,11 @@ async def manage_inventory(
 
     elif action == "remove":
         if not item_name:
-            return {"error": "item_name required for remove action"}
+            raise ToolError("item_name required for remove action")
 
         item = next((i for i in session.state.inventory if i.name == item_name), None)
         if not item:
-            return {"error": f"Item {item_name} not found in inventory"}
+            raise ToolError(f"Item {item_name} not found in inventory")
 
         if item.quantity > quantity:
             item.quantity -= quantity
@@ -1059,13 +1091,13 @@ async def manage_inventory(
 
     elif action == "update":
         if not item_name:
-            return {"error": "item_name required for update action"}
+            raise ToolError("item_name required for update action")
         if not properties:
-            return {"error": "properties required for update action"}
+            raise ToolError("properties required for update action")
 
         item = next((i for i in session.state.inventory if i.name == item_name), None)
         if not item:
-            return {"error": f"Item {item_name} not found in inventory"}
+            raise ToolError(f"Item {item_name} not found in inventory")
 
         item.properties.update(properties)
         await db.update_player_state(session_id, session.state)
@@ -1079,7 +1111,7 @@ async def manage_inventory(
 
     elif action == "check":
         if not item_name:
-            return {"error": "item_name required for check action"}
+            raise ToolError("item_name required for check action")
 
         item = next((i for i in session.state.inventory if i.name == item_name), None)
         if not item:
@@ -1107,11 +1139,11 @@ async def manage_inventory(
 
     elif action == "use":
         if not item_name:
-            return {"error": "item_name required for use action"}
+            raise ToolError("item_name required for use action")
 
         item = next((i for i in session.state.inventory if i.name == item_name), None)
         if not item:
-            return {"error": f"Item {item_name} not found in inventory"}
+            raise ToolError(f"Item {item_name} not found in inventory")
 
         # Check if item is consumable
         if item.properties.get("consumable", False):
@@ -1146,11 +1178,11 @@ async def manage_inventory(
             }
 
     else:
-        return {"error": f"Unknown action: {action}. Valid actions: add, remove, update, check, list, use"}
+        raise ToolError(f"Unknown action: {action}. Valid actions: add, remove, update, check, list, use")
 
 
 
-@mcp.tool()
+@mcp.tool(title="Randomize Word", annotations=READ_ONLY, tags={"world"})
 async def randomize_word(
     session_id: str,
     word_list_name: str,
@@ -1163,7 +1195,7 @@ async def randomize_word(
     """
     session = await db.get_session(session_id)
     if not session:
-        return {"error": f"Session {session_id} not found"}
+        raise ToolError(f"Session {session_id} not found")
 
     adventure = await db.get_adventure(session.adventure_id)
 
@@ -1177,10 +1209,8 @@ async def randomize_word(
                 "category": category_name or "all",
             }
         else:
-            return {
-                "error": f"Word list '{word_list_name}' not found",
-                "available_lists": [wl.name for wl in adventure.word_lists],
-            }
+            available = ", ".join(wl.name for wl in adventure.word_lists)
+            raise ToolError(f"Word list '{word_list_name}' not found. Available lists: {available}")
     else:
         prompt = generate_word_prompt(
             word_list_name,
@@ -1195,7 +1225,7 @@ async def randomize_word(
         }
 
 
-@mcp.tool()
+@mcp.tool(title="Manage Session Summary", annotations=DESTRUCTIVE, tags={"session"})
 async def manage_summary(
     session_id: str,
     action: str,
@@ -1213,11 +1243,11 @@ async def manage_summary(
 
     session = await db.get_session(session_id)
     if not session:
-        return {"error": f"Session {session_id} not found"}
+        raise ToolError(f"Session {session_id} not found")
 
     if action == "create":
         if not summary:
-            return {"error": "summary required for create action"}
+            raise ToolError("summary required for create action")
 
         new_summary_id = str(uuid.uuid4())
         session_summary = SessionSummary(
@@ -1293,7 +1323,7 @@ async def manage_summary(
 
     elif action == "delete":
         if not summary_id:
-            return {"error": "summary_id required for delete action"}
+            raise ToolError("summary_id required for delete action")
 
         await db.delete_session_summary(summary_id)
         return {
@@ -1304,17 +1334,25 @@ async def manage_summary(
         }
 
     else:
-        return {"error": f"Unknown action: {action}. Valid actions: create, get, get_latest, delete"}
+        raise ToolError(f"Unknown action: {action}. Valid actions: create, get, get_latest, delete")
 
 
-@mcp.resource("adventure://prompt/{adventure_id}")
-async def adventure_prompt(adventure_id: str) -> Resource:
-    """Get adventure prompt template for AI to generate story beats."""
+@mcp.resource(
+    "adventure://prompt/{adventure_id}",
+    title="Adventure Prompt",
+    mime_type="text/markdown",
+)
+async def adventure_prompt(adventure_id: str) -> str:
+    """Adventure prompt template for generating story beats."""
     adventure = await db.get_adventure(adventure_id)
     if not adventure:
-        return Resource(uri=f"adventure://prompt/{adventure_id}", contents="Not found")
+        raise ResourceError(f"Adventure {adventure_id} not found")
 
-    prompt_content = f"""# {adventure.title}
+    stats = [
+        {"name": s.name, "description": s.description, "range": f"{s.min_value}-{s.max_value}"}
+        for s in adventure.stats
+    ]
+    return f"""# {adventure.title}
 
 ## Description
 {adventure.description}
@@ -1323,7 +1361,7 @@ async def adventure_prompt(adventure_id: str) -> Resource:
 {adventure.prompt}
 
 ## Available Stats
-{json.dumps([{"name": s.name, "description": s.description, "range": f"{s.min_value}-{s.max_value}"} for s in adventure.stats], indent=2)}
+{json.dumps(stats, indent=2)}
 
 ## Initial Location
 {adventure.initial_location}
@@ -1331,22 +1369,20 @@ async def adventure_prompt(adventure_id: str) -> Resource:
 ## Instructions
 Use this prompt to generate engaging story beats. Track HP, Quests, and Stats. Combat is available via combat_round."""
 
-    return Resource(
-        uri=f"adventure://prompt/{adventure_id}",
-        contents=prompt_content,
-        mime_type="text/plain",
-    )
 
-
-@mcp.resource("session://state/{session_id}")
-async def session_state(session_id: str) -> Resource:
-    """Get session state in AI-readable JSON format."""
+@mcp.resource(
+    "session://state/{session_id}",
+    title="Session State",
+    mime_type="application/json",
+)
+async def session_state(session_id: str) -> str:
+    """Current player state for a session."""
     session = await db.get_session(session_id)
     if not session:
-        return Resource(uri=f"session://state/{session_id}", contents="Not found")
+        raise ResourceError(f"Session {session_id} not found")
 
     adventure = await db.get_adventure(session.adventure_id)
-    state_content = json.dumps({
+    return json.dumps({
         "session_id": session_id,
         "adventure": adventure.title,
         "location": session.state.location,
@@ -1360,72 +1396,69 @@ async def session_state(session_id: str) -> Resource:
         "currency": session.state.currency,
         "game_time": session.state.game_time,
         "game_day": session.state.game_day,
-    }, indent=2)
-
-    return Resource(
-        uri=f"session://state/{session_id}",
-        contents=state_content,
-        mime_type="application/json",
-    )
+    }, indent=2, default=str)
 
 
-@mcp.resource("session://history/{session_id}")
-async def session_history(session_id: str) -> Resource:
-    """Get action history for a session."""
+@mcp.resource(
+    "session://history/{session_id}",
+    title="Session History",
+    mime_type="application/json",
+)
+async def session_history(session_id: str) -> str:
+    """Last 100 actions in a session."""
     history = await db.get_history(session_id, limit=100)
-    if not history:
-        return Resource(uri=f"session://history/{session_id}", contents="[]")
-
-    history_content = json.dumps(history, indent=2)
-    return Resource(
-        uri=f"session://history/{session_id}",
-        contents=history_content,
-        mime_type="application/json",
-    )
+    return json.dumps(history or [], indent=2, default=str)
 
 
-@mcp.resource("session://characters/{session_id}")
-async def session_characters(session_id: str) -> Resource:
-    """Get all characters in a session."""
+@mcp.resource(
+    "session://characters/{session_id}",
+    title="Session Characters",
+    mime_type="application/json",
+)
+async def session_characters(session_id: str) -> str:
+    """All characters in a session."""
     characters = await db.list_characters(session_id)
-    if not characters:
-        return Resource(uri=f"session://characters/{session_id}", contents="[]")
-
-    characters_content = json.dumps([c.model_dump() for c in characters], indent=2, default=str)
-    return Resource(
-        uri=f"session://characters/{session_id}",
-        contents=characters_content,
-        mime_type="application/json",
-    )
+    return json.dumps([c.model_dump() for c in characters], indent=2, default=str)
 
 
-@mcp.resource("session://locations/{session_id}")
-async def session_locations(session_id: str) -> Resource:
-    """Get all locations in a session."""
+@mcp.resource(
+    "session://locations/{session_id}",
+    title="Session Locations",
+    mime_type="application/json",
+)
+async def session_locations(session_id: str) -> str:
+    """All locations in a session."""
     locations = await db.list_locations(session_id)
-    if not locations:
-        return Resource(uri=f"session://locations/{session_id}", contents="[]")
-
-    locations_content = json.dumps([l.model_dump() for l in locations], indent=2, default=str)
-    return Resource(
-        uri=f"session://locations/{session_id}",
-        contents=locations_content,
-        mime_type="application/json",
-    )
+    return json.dumps([loc.model_dump() for loc in locations], indent=2, default=str)
 
 
-@mcp.resource("session://items/{session_id}")
-async def session_items(session_id: str) -> Resource:
-    """Get all items in a session."""
+@mcp.resource(
+    "session://items/{session_id}",
+    title="Session Items",
+    mime_type="application/json",
+)
+async def session_items(session_id: str) -> str:
+    """All items in a session."""
     items = await db.list_items(session_id)
-    if not items:
-        return Resource(uri=f"session://items/{session_id}", contents="[]")
+    return json.dumps([i.model_dump() for i in items], indent=2, default=str)
 
-    items_content = json.dumps([i.model_dump() for i in items], indent=2, default=str)
-    return Resource(
-        uri=f"session://items/{session_id}",
-        contents=items_content,
-        mime_type="application/json",
+
+@mcp.prompt(title="Play a Text Adventure")
+def play_adventure(adventure_id: str | None = None, session_id: str | None = None) -> str:
+    """Start or resume a narrated text adventure."""
+    if session_id:
+        target = f"Resume session {session_id} with continue_adventure."
+    elif adventure_id:
+        target = f"Start the adventure '{adventure_id}' with start_adventure."
+    else:
+        target = (
+            "Offer to resume a recent session (list_sessions) or start a new one "
+            "from the catalog in initial_instructions."
+        )
+    return (
+        "Act as the narrator of an interactive text adventure using the Text Adventure Handler "
+        "tools. Call initial_instructions first and follow its workflow and rules exactly. "
+        f"{target} Keep all game state in the tools; narrate outcomes from their results."
     )
 
 
@@ -1452,7 +1485,7 @@ async def _add_memory_to_character(character: Character, description: str, type:
     await db.update_character(character)
 
 
-@mcp.tool()
+@mcp.tool(title="Record Event", annotations=WRITE, tags={"memory"})
 async def record_event(session_id: str, event_description: str, location: str = None, importance: int = 1, tags: list[str] = None) -> dict:
     """
     Mandatory after any public, notable event. Writes memories to all witnesses at the location.
@@ -1460,7 +1493,7 @@ async def record_event(session_id: str, event_description: str, location: str = 
     """
     session = await db.get_session(session_id)
     if not session:
-        return {"error": f"Session {session_id} not found"}
+        raise ToolError(f"Session {session_id} not found")
     
     loc = location or session.state.location
     characters = await db.list_characters(session_id)
@@ -1479,7 +1512,7 @@ async def record_event(session_id: str, event_description: str, location: str = 
     }
 
 
-@mcp.tool()
+@mcp.tool(title="Add Character Memory", annotations=WRITE, tags={"memory"})
 async def add_character_memory(session_id: str, character_name: str, description: str, type: str = "rumor", importance: int = 1, tags: list[str] = None) -> dict:
     """
     Plant a targeted memory in one NPC (whisper, rumor, note). Do NOT use for public events—use record_event instead.
@@ -1487,13 +1520,13 @@ async def add_character_memory(session_id: str, character_name: str, description
     """
     session = await db.get_session(session_id)
     if not session:
-        return {"error": f"Session {session_id} not found"}
+        raise ToolError(f"Session {session_id} not found")
         
     characters = await db.list_characters(session_id)
     character = next((c for c in characters if c.name.lower() == character_name.lower()), None)
     
     if not character:
-        return {"error": f"Character {character_name} not found"}
+        raise ToolError(f"Character {character_name} not found")
         
     await _add_memory_to_character(character, description, type, importance, tags=tags)
     
@@ -1505,7 +1538,7 @@ async def add_character_memory(session_id: str, character_name: str, description
 
 
 
-@mcp.tool()
+@mcp.tool(title="Manage Character", annotations=DESTRUCTIVE, tags={"character"})
 async def manage_character(
     session_id: str,
     action: str,
@@ -1572,18 +1605,18 @@ async def manage_character(
     # JSON strings are automatically parsed by the JsonDict type annotation
     session = await db.get_session(session_id)
     if not session:
-        return {"error": f"Session {session_id} not found"}
+        raise ToolError(f"Session {session_id} not found")
 
     if action == "create":
         if not character_data:
-            return {"error": "character_data required for create action. Please provide a dictionary with 'name', 'description', and 'location' fields."}
+            raise ToolError("character_data required for create action. Please provide a dictionary with 'name', 'description', and 'location' fields.")
         if not isinstance(character_data, dict):
-            return {"error": "character_data must be a dictionary after parsing. Got type: " + str(type(character_data))}
+            raise ToolError("character_data must be a dictionary after parsing. Got type: " + str(type(character_data)))
 
         required_fields = ["name", "description", "location"]
         missing = [f for f in required_fields if f not in character_data or not character_data[f]]
         if missing:
-            return {"error": f"Missing required fields in character_data: {', '.join(missing)}. All of 'name', 'description', and 'location' must be non-empty strings."}
+            raise ToolError(f"Missing required fields in character_data: {', '.join(missing)}. All of 'name', 'description', and 'location' must be non-empty strings.")
 
         char_id = character_data.get("id", f"char_{uuid.uuid4().hex[:8]}")
         character = Character(
@@ -1601,22 +1634,22 @@ async def manage_character(
 
     elif action == "read":
         if not character_id:
-            return {"error": "character_id required for read action"}
+            raise ToolError("character_id required for read action")
         character = await db.get_character(character_id)
         if not character:
-            return {"error": f"Character {character_id} not found"}
+            raise ToolError(f"Character {character_id} not found")
         return {"success": True, "action": "read", "data": character.model_dump()}
 
     elif action == "update":
         if not character_id:
-            return {"error": "character_id required for update action"}
+            raise ToolError("character_id required for update action")
         if not character_data:
-            return {"error": "character_data required for update action. Please provide fields to update."}
+            raise ToolError("character_data required for update action. Please provide fields to update.")
         if not isinstance(character_data, dict):
-            return {"error": "character_data must be a dictionary after parsing. Got type: " + str(type(character_data))}
+            raise ToolError("character_data must be a dictionary after parsing. Got type: " + str(type(character_data)))
         character = await db.get_character(character_id)
         if not character:
-            return {"error": f"Character {character_id} not found"}
+            raise ToolError(f"Character {character_id} not found")
         # Update fields
         if "name" in character_data:
             character.name = character_data["name"]
@@ -1633,7 +1666,7 @@ async def manage_character(
 
     elif action == "delete":
         if not character_id:
-            return {"error": "character_id required for delete action"}
+            raise ToolError("character_id required for delete action")
         await db.delete_character(character_id)
         return {"success": True, "action": "delete", "character_id": character_id}
 
@@ -1646,10 +1679,10 @@ async def manage_character(
         }
 
     else:
-        return {"error": f"Unknown action: {action}. Valid actions: create, read, update, delete, list"}
+        raise ToolError(f"Unknown action: {action}. Valid actions: create, read, update, delete, list")
 
 
-@mcp.tool()
+@mcp.tool(title="Manage Location", annotations=DESTRUCTIVE, tags={"world"})
 async def manage_location(
     session_id: str,
     action: str,
@@ -1713,16 +1746,16 @@ async def manage_location(
     # JSON strings are automatically parsed by the JsonDict type annotation
     session = await db.get_session(session_id)
     if not session:
-        return {"error": f"Session {session_id} not found"}
+        raise ToolError(f"Session {session_id} not found")
 
     if action == "create":
         if not location_data:
-            return {"error": "location_data required for create action. Please provide a dictionary with 'name' and 'description' fields."}
+            raise ToolError("location_data required for create action. Please provide a dictionary with 'name' and 'description' fields.")
         if not isinstance(location_data, dict):
-            return {"error": "location_data must be a dictionary after parsing. Got type: " + str(type(location_data))}
+            raise ToolError("location_data must be a dictionary after parsing. Got type: " + str(type(location_data)))
         missing = [f for f in ["name", "description"] if f not in location_data or not location_data[f]]
         if missing:
-            return {"error": f"Missing required fields in location_data: {', '.join(missing)}. Both 'name' and 'description' must be non-empty strings."}
+            raise ToolError(f"Missing required fields in location_data: {', '.join(missing)}. Both 'name' and 'description' must be non-empty strings.")
         loc_id = location_data.get("id", f"loc_{uuid.uuid4().hex[:8]}")
         location = Location(
             id=loc_id,
@@ -1737,22 +1770,22 @@ async def manage_location(
 
     elif action == "read":
         if not location_id:
-            return {"error": "location_id required for read action"}
+            raise ToolError("location_id required for read action")
         location = await db.get_location(location_id)
         if not location:
-            return {"error": f"Location {location_id} not found"}
+            raise ToolError(f"Location {location_id} not found")
         return {"success": True, "action": "read", "data": location.model_dump()}
 
     elif action == "update":
         if not location_id:
-            return {"error": "location_id required for update action"}
+            raise ToolError("location_id required for update action")
         if not location_data:
-            return {"error": "location_data required for update action. Please provide fields to update."}
+            raise ToolError("location_data required for update action. Please provide fields to update.")
         if not isinstance(location_data, dict):
-            return {"error": "location_data must be a dictionary after parsing. Got type: " + str(type(location_data))}
+            raise ToolError("location_data must be a dictionary after parsing. Got type: " + str(type(location_data)))
         location = await db.get_location(location_id)
         if not location:
-            return {"error": f"Location {location_id} not found"}
+            raise ToolError(f"Location {location_id} not found")
         if "name" in location_data:
             location.name = location_data["name"]
         if "description" in location_data:
@@ -1766,7 +1799,7 @@ async def manage_location(
 
     elif action == "delete":
         if not location_id:
-            return {"error": "location_id required for delete action"}
+            raise ToolError("location_id required for delete action")
         await db.delete_location(location_id)
         return {"success": True, "action": "delete", "location_id": location_id}
 
@@ -1779,10 +1812,10 @@ async def manage_location(
         }
 
     else:
-        return {"error": f"Unknown action: {action}. Valid actions: create, read, update, delete, list"}
+        raise ToolError(f"Unknown action: {action}. Valid actions: create, read, update, delete, list")
 
 
-@mcp.tool()
+@mcp.tool(title="Manage Item", annotations=DESTRUCTIVE, tags={"world"})
 async def manage_item(
     session_id: str,
     action: str,
@@ -1856,16 +1889,16 @@ async def manage_item(
     # JSON strings are automatically parsed by the JsonDict type annotation
     session = await db.get_session(session_id)
     if not session:
-        return {"error": f"Session {session_id} not found"}
+        raise ToolError(f"Session {session_id} not found")
 
     if action == "create":
         if not item_data:
-            return {"error": "item_data required for create action. Please provide a dictionary with 'name' and 'description' fields."}
+            raise ToolError("item_data required for create action. Please provide a dictionary with 'name' and 'description' fields.")
         if not isinstance(item_data, dict):
-            return {"error": "item_data must be a dictionary after parsing. Got type: " + str(type(item_data))}
+            raise ToolError("item_data must be a dictionary after parsing. Got type: " + str(type(item_data)))
         missing = [f for f in ["name", "description"] if f not in item_data or not item_data[f]]
         if missing:
-            return {"error": f"Missing required fields in item_data: {', '.join(missing)}. Both 'name' and 'description' must be non-empty strings."}
+            raise ToolError(f"Missing required fields in item_data: {', '.join(missing)}. Both 'name' and 'description' must be non-empty strings.")
         itm_id = item_data.get("id", f"item_{uuid.uuid4().hex[:8]}")
         item = Item(
             id=itm_id,
@@ -1880,22 +1913,22 @@ async def manage_item(
 
     elif action == "read":
         if not item_id:
-            return {"error": "item_id required for read action"}
+            raise ToolError("item_id required for read action")
         item = await db.get_item(item_id)
         if not item:
-            return {"error": f"Item {item_id} not found"}
+            raise ToolError(f"Item {item_id} not found")
         return {"success": True, "action": "read", "data": item.model_dump()}
 
     elif action == "update":
         if not item_id:
-            return {"error": "item_id required for update action"}
+            raise ToolError("item_id required for update action")
         if not item_data:
-            return {"error": "item_data required for update action. Please provide fields to update."}
+            raise ToolError("item_data required for update action. Please provide fields to update.")
         if not isinstance(item_data, dict):
-            return {"error": "item_data must be a dictionary after parsing. Got type: " + str(type(item_data))}
+            raise ToolError("item_data must be a dictionary after parsing. Got type: " + str(type(item_data)))
         item = await db.get_item(item_id)
         if not item:
-            return {"error": f"Item {item_id} not found"}
+            raise ToolError(f"Item {item_id} not found")
         if "name" in item_data:
             item.name = item_data["name"]
         if "description" in item_data:
@@ -1909,7 +1942,7 @@ async def manage_item(
 
     elif action == "delete":
         if not item_id:
-            return {"error": "item_id required for delete action"}
+            raise ToolError("item_id required for delete action")
         await db.delete_item(item_id)
         return {"success": True, "action": "delete", "item_id": item_id}
 
@@ -1922,10 +1955,10 @@ async def manage_item(
         }
 
     else:
-        return {"error": f"Unknown action: {action}. Valid actions: create, read, update, delete, list"}
+        raise ToolError(f"Unknown action: {action}. Valid actions: create, read, update, delete, list")
 
 
-@mcp.tool()
+@mcp.tool(title="Manage Status Effect", annotations=DESTRUCTIVE, tags={"state"})
 async def manage_status_effect(
     session_id: str,
     action: str,
@@ -1945,18 +1978,18 @@ async def manage_status_effect(
     """
     session = await db.get_session(session_id)
     if not session:
-        return {"error": f"Session {session_id} not found"}
+        raise ToolError(f"Session {session_id} not found")
 
     adventure = await db.get_adventure(session.adventure_id)
     if not adventure or not adventure.features.status_effects:
-        return {"error": "Status effects feature is disabled for this adventure"}
+        raise ToolError("Status effects feature is disabled for this adventure")
 
     if action == "apply":
         if not effect_data:
-            return {"error": "effect_data required for apply action"}
+            raise ToolError("effect_data required for apply action")
         missing = [f for f in ["name", "description", "duration"] if f not in effect_data or effect_data[f] in [None, ""]]
         if missing:
-            return {"error": f"Missing required fields in effect_data: {', '.join(missing)}"}
+            raise ToolError(f"Missing required fields in effect_data: {', '.join(missing)}")
         eff_id = effect_data.get("id", f"effect_{uuid.uuid4().hex[:8]}")
         effect = StatusEffect(
             id=eff_id,
@@ -1972,7 +2005,7 @@ async def manage_status_effect(
 
     elif action == "remove":
         if not effect_id:
-            return {"error": "effect_id required for remove action"}
+            raise ToolError("effect_id required for remove action")
         await db.delete_status_effect(effect_id)
         return {"success": True, "action": "remove", "effect_id": effect_id}
 
@@ -1986,12 +2019,12 @@ async def manage_status_effect(
 
     elif action == "update":
         if not effect_id:
-            return {"error": "effect_id required for update action"}
+            raise ToolError("effect_id required for update action")
         if not effect_data:
-            return {"error": "effect_data required for update action"}
+            raise ToolError("effect_data required for update action")
         effect = await db.get_status_effect(effect_id)
         if not effect:
-            return {"error": f"Effect {effect_id} not found"}
+            raise ToolError(f"Effect {effect_id} not found")
         if "duration" in effect_data:
             effect.duration = effect_data["duration"]
         if "stat_modifiers" in effect_data:
@@ -2002,10 +2035,10 @@ async def manage_status_effect(
         return {"success": True, "action": "update", "effect_id": effect_id}
 
     else:
-        return {"error": f"Unknown action: {action}. Valid actions: apply, remove, list, update"}
+        raise ToolError(f"Unknown action: {action}. Valid actions: apply, remove, list, update")
 
 
-@mcp.tool()
+@mcp.tool(title="Manage Time", annotations=WRITE, tags={"world"})
 async def manage_time(
     session_id: str,
     action: str,
@@ -2018,17 +2051,17 @@ async def manage_time(
     """
     session = await db.get_session(session_id)
     if not session:
-        return {"error": f"Session {session_id} not found"}
+        raise ToolError(f"Session {session_id} not found")
 
     adventure = await db.get_adventure(session.adventure_id)
     if not adventure or not adventure.features.time_tracking:
-        return {"error": "Time tracking is disabled for this adventure"}
+        raise ToolError("Time tracking is disabled for this adventure")
 
     state = session.state
 
     if action == "advance":
         if hours is None:
-            return {"error": "hours required for advance action"}
+            raise ToolError("hours required for advance action")
         state.game_time += hours
         # Handle day rollover
         while state.game_time >= 24:
@@ -2064,16 +2097,16 @@ async def manage_time(
 
     elif action == "set":
         if hours is None:
-            return {"error": "hours required for set action"}
+            raise ToolError("hours required for set action")
         state.game_time = hours % 24
         await db.update_player_state(session_id, state)
         return {"success": True, "action": "set", "current_time": state.game_time}
 
     else:
-        return {"error": f"Unknown action: {action}. Valid actions: advance, get, set"}
+        raise ToolError(f"Unknown action: {action}. Valid actions: advance, get, set")
 
 
-@mcp.tool()
+@mcp.tool(title="Manage Faction", annotations=WRITE, tags={"world"})
 async def manage_faction(
     session_id: str,
     action: str,
@@ -2093,15 +2126,15 @@ async def manage_faction(
     """
     session = await db.get_session(session_id)
     if not session:
-        return {"error": f"Session {session_id} not found"}
+        raise ToolError(f"Session {session_id} not found")
 
     adventure = await db.get_adventure(session.adventure_id)
     if not adventure or not adventure.features.factions:
-        return {"error": "Factions feature is disabled for this adventure"}
+        raise ToolError("Factions feature is disabled for this adventure")
 
     if action == "create":
         if not faction_data:
-            return {"error": "faction_data required for create action"}
+            raise ToolError("faction_data required for create action")
         fac_id = faction_data.get("id", f"faction_{uuid.uuid4().hex[:8]}")
         faction = Faction(
             id=fac_id,
@@ -2116,12 +2149,12 @@ async def manage_faction(
 
     elif action == "update_reputation":
         if not faction_id:
-            return {"error": "faction_id required for update_reputation action"}
+            raise ToolError("faction_id required for update_reputation action")
         if not faction_data or "change" not in faction_data:
-            return {"error": "faction_data with 'change' field required"}
+            raise ToolError("faction_data with 'change' field required")
         faction = await db.get_faction(faction_id)
         if not faction:
-            return {"error": f"Faction {faction_id} not found"}
+            raise ToolError(f"Faction {faction_id} not found")
         old_rep = faction.reputation
         faction.reputation = max(-100, min(100, faction.reputation + faction_data["change"]))
         await db.update_faction(faction)
@@ -2155,23 +2188,23 @@ async def manage_faction(
 
     elif action == "get":
         if not faction_id:
-            return {"error": "faction_id required for get action"}
+            raise ToolError("faction_id required for get action")
         faction = await db.get_faction(faction_id)
         if not faction:
-            return {"error": f"Faction {faction_id} not found"}
+            raise ToolError(f"Faction {faction_id} not found")
         return {"success": True, "action": "get", "data": faction.model_dump()}
 
     elif action == "delete":
         if not faction_id:
-            return {"error": "faction_id required for delete action"}
+            raise ToolError("faction_id required for delete action")
         await db.delete_faction(faction_id)
         return {"success": True, "action": "delete", "faction_id": faction_id}
 
     else:
-        return {"error": f"Unknown action: {action}. Valid actions: create, update_reputation, list, get, delete"}
+        raise ToolError(f"Unknown action: {action}. Valid actions: create, update_reputation, list, get, delete")
 
 
-@mcp.tool()
+@mcp.tool(title="Manage Economy", annotations=WRITE, tags={"state"})
 async def manage_economy(
     session_id: str,
     action: str,
@@ -2197,17 +2230,17 @@ async def manage_economy(
     """
     session = await db.get_session(session_id)
     if not session:
-        return {"error": f"Session {session_id} not found"}
+        raise ToolError(f"Session {session_id} not found")
 
     adventure = await db.get_adventure(session.adventure_id)
     if not adventure or not adventure.features.currency:
-        return {"error": "Currency/economy is disabled for this adventure"}
+        raise ToolError("Currency/economy is disabled for this adventure")
 
     state = session.state
 
     if action == "add_currency":
         if amount is None:
-            return {"error": "amount required for add_currency action"}
+            raise ToolError("amount required for add_currency action")
         state.currency += amount
         await db.update_player_state(session_id, state)
         return {
@@ -2220,9 +2253,9 @@ async def manage_economy(
 
     elif action == "remove_currency":
         if amount is None:
-            return {"error": "amount required for remove_currency action"}
+            raise ToolError("amount required for remove_currency action")
         if state.currency < amount:
-            return {"error": f"Insufficient funds. Have: {state.currency}, need: {amount}"}
+            raise ToolError(f"Insufficient funds. Have: {state.currency}, need: {amount}")
         state.currency -= amount
         await db.update_player_state(session_id, state)
         return {
@@ -2245,18 +2278,18 @@ async def manage_economy(
 
     elif action == "buy_item":
         if not item_id or amount is None:
-            return {"error": "item_id and amount (cost) required for buy_item action"}
+            raise ToolError("item_id and amount (cost) required for buy_item action")
         if amount < 0:
-            return {"error": "amount must be positive for buy_item"}
+            raise ToolError("amount must be positive for buy_item")
         if state.currency < amount:
-            return {"error": f"Cannot afford item. Have: {state.currency}, cost: {amount}"}
+            raise ToolError(f"Cannot afford item. Have: {state.currency}, cost: {amount}")
         item = await db.get_item(item_id)
         if not item:
-            return {"error": f"Item {item_id} not found"}
+            raise ToolError(f"Item {item_id} not found")
         if item.session_id != session_id:
-            return {"error": "Item does not belong to this session"}
+            raise ToolError("Item does not belong to this session")
         if item.location is None:
-            return {"error": "Item is not available for purchase"}
+            raise ToolError("Item is not available for purchase")
 
         # Move item into player inventory
         existing = next((i for i in state.inventory if i.id == item_id or i.name == item.name), None)
@@ -2286,14 +2319,14 @@ async def manage_economy(
 
     elif action == "sell_item":
         if not item_id or amount is None:
-            return {"error": "item_id and amount (price) required for sell_item action"}
+            raise ToolError("item_id and amount (price) required for sell_item action")
         if amount < 0:
-            return {"error": "amount must be positive for sell_item"}
+            raise ToolError("amount must be positive for sell_item")
 
         # Ensure player owns the item
         inv_item = next((i for i in state.inventory if i.id == item_id), None)
         if not inv_item:
-            return {"error": f"Item {item_id} not found in player inventory"}
+            raise ToolError(f"Item {item_id} not found in player inventory")
 
         sold_qty = 1
         if inv_item.quantity > 1:
@@ -2313,12 +2346,12 @@ async def manage_economy(
 
     elif action == "transfer_item":
         if not item_id or not details:
-            return {"error": "item_id and details (from_location, to_location) required"}
+            raise ToolError("item_id and details (from_location, to_location) required")
         item = await db.get_item(item_id)
         if not item:
-            return {"error": f"Item {item_id} not found"}
+            raise ToolError(f"Item {item_id} not found")
         if item.session_id != session_id:
-            return {"error": "Item does not belong to this session"}
+            raise ToolError("Item does not belong to this session")
         item.location = details.get("to_location")
         await db.update_item(item)
         return {
@@ -2330,7 +2363,7 @@ async def manage_economy(
         }
 
     else:
-        return {"error": f"Unknown action: {action}. Valid actions: add_currency, remove_currency, get_balance, buy_item, sell_item, transfer_item"}
+        raise ToolError(f"Unknown action: {action}. Valid actions: add_currency, remove_currency, get_balance, buy_item, sell_item, transfer_item")
 
 
 async def load_sample_adventures():
@@ -2339,7 +2372,7 @@ async def load_sample_adventures():
     adventures_dir = Path(__file__).parent / "adventures"
 
     if not adventures_dir.exists():
-        print(f"Warning: Adventures directory not found at {adventures_dir}")
+        logger.warning("Adventures directory not found at %s", adventures_dir)
         return
 
     for file_path in adventures_dir.glob("*.json"):
@@ -2349,7 +2382,7 @@ async def load_sample_adventures():
 
             required_fields = ["id", "title", "description", "prompt", "stats", "word_lists", "initial_location", "initial_story"]
             if not all(key in adv_data for key in required_fields):
-                print(f"Skipping {file_path.name}: Missing required fields. Has: {list(adv_data.keys())}")
+                logger.warning("Skipping %s: missing required fields (has %s)", file_path.name, list(adv_data))
                 continue
 
             stats = [StatDefinition(**s) for s in adv_data.pop("stats")]
@@ -2359,6 +2392,6 @@ async def load_sample_adventures():
                 adv_data["starting_hp"] = 10
             adventure = Adventure(stats=stats, word_lists=word_lists, **adv_data)
             await db.add_adventure(adventure)
-            print(f"Loaded adventure: {adventure.title} ({adventure.id}) - HP: {adventure.starting_hp}")
+            logger.info("Loaded adventure: %s (%s)", adventure.title, adventure.id)
         except Exception as e:
-            print(f"Error loading adventure from {file_path.name}: {e}")
+            logger.error("Error loading adventure from %s: %s", file_path.name, e)

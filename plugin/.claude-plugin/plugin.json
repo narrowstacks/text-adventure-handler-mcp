@@ -1,0 +1,27 @@
+{
+  "name": "text-adventure-handler",
+  "version": "0.2.0",
+  "description": "Persistent, dice-driven text adventures. Bundles the Text Adventure Handler MCP server and a play skill that runs Claude as the narrator.",
+  "author": {
+    "name": "Aaron Anderson"
+  },
+  "homepage": "https://github.com/narrowstacks/text-adventure-handler-mcp",
+  "repository": "https://github.com/narrowstacks/text-adventure-handler-mcp",
+  "license": "MIT",
+  "keywords": [
+    "mcp",
+    "text-adventure",
+    "games",
+    "interactive-fiction",
+    "dice"
+  ],
+  "userConfig": {
+    "db_path": {
+      "type": "string",
+      "title": "Database path",
+      "description": "SQLite file for game state. Leave empty to use ~/.text-adventure-handler/adventure_handler.db (shared with the web UI).",
+      "required": false,
+      "default": ""
+    }
+  }
+}

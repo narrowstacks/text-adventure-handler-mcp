@@ -1,4 +1,5 @@
 import pytest
+from fastmcp.exceptions import ToolError
 from unittest.mock import AsyncMock, patch
 from datetime import datetime
 from adventure_handler.server import modify_state
@@ -40,7 +41,7 @@ async def test_modify_state_hp_string_input_bug():
         ))
 
         # Call with string value "-3"
-        result = await modify_state.fn(
+        result = await modify_state(
             session_id=session_id,
             action="hp",
             value="-3",
@@ -76,12 +77,10 @@ async def test_modify_state_hp_invalid_string():
     with patch("adventure_handler.server.db") as mock_db:
         mock_db.get_session = AsyncMock(return_value=mock_session)
         
-        result = await modify_state.fn(
-            session_id=session_id,
-            action="hp",
-            value="not-a-number",
-            reason="Test"
-        )
-        
-        assert "error" in result
-        assert result["error"] == "value must be an integer for hp action"
+        with pytest.raises(ToolError, match="value must be an integer for hp action"):
+            await modify_state(
+                session_id=session_id,
+                action="hp",
+                value="not-a-number",
+                reason="Test"
+            )
