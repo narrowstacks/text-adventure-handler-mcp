@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "bun --hot server/index.ts",
     "build": "bun build server/index.ts --target=bun --production --outdir=dist --public-path=/",
-    "start": "bun dist/index.js",
+    "start": "cd dist && bun index.js",
     "test": "bun test",
     "typecheck": "tsc --noEmit",
     "lint": "oxlint --deny-warnings server src shared",
