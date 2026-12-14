@@ -67,19 +67,19 @@ async def test_record_event_tool(test_db):
         await test_db.add_character(char2)
         
         # Record event
-        result = await record_event.fn(session_id="sess1", event_description="Explosion", location="Town Square", importance=5)
+        result = await record_event(session_id="sess1", event_description="Explosion", location="Town Square", importance=5)
         
         assert result["witness_count"] == 1
         assert "Witness" in result["witnesses"]
         
         # Verify memory using get_session_info with include_character_memories
-        c1_info = await get_session_info.fn(session_id="sess1", include_state=False, include_character_memories="Witness")
+        c1_info = await get_session_info(session_id="sess1", include_state=False, include_character_memories="Witness")
         assert len(c1_info["character_memories"]["memories"]) == 1
         assert c1_info["character_memories"]["memories"][0]["description"] == "Explosion"
         assert c1_info["character_memories"]["memories"][0]["importance"] == 5
 
         # Verify absent char has no memory
-        c2_info = await get_session_info.fn(session_id="sess1", include_state=False, include_character_memories="Absent")
+        c2_info = await get_session_info(session_id="sess1", include_state=False, include_character_memories="Absent")
         assert len(c2_info["character_memories"]["memories"]) == 0
 
 @pytest.mark.asyncio
