@@ -157,8 +157,7 @@ adventure_handler.db
 *.db
 
 # web UI
-web/backend/node_modules
-web/frontend/node_modules
-web/frontend/dist
+web/node_modules
+web/dist
 .claude/settings.local.json
 .claude/worktrees/

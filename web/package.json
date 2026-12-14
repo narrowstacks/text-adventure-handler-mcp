@@ -1,0 +1,29 @@
+{
+  "name": "text-adventure-web",
+  "private": true,
+  "type": "module",
+  "packageManager": "bun@1.4.5",
+  "scripts": {
+    "dev": "bun --hot server/index.ts",
+    "build": "bun build server/index.ts --target=bun --production --outdir=dist --public-path=/",
+    "start": "bun dist/index.js",
+    "test": "bun test",
+    "typecheck": "tsc --noEmit",
+    "lint": "oxlint --deny-warnings server src shared",
+    "check": "bun run typecheck && bun run lint && bun test",
+    "seed": "uv run --project .. python scripts/seed_demo_db.py"
+  },
+  "dependencies": {
+    "@fontsource-variable/fraunces": "^5.3.1",
+    "@fontsource-variable/literata": "^5.3.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.5",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "oxlint": "^1.96.0",
+    "typescript": "^7.0.2"
+  }
+}
