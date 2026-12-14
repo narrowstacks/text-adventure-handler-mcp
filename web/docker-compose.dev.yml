@@ -2,9 +2,8 @@ services:
   app:
     build: .
     ports:
-      - "3000:80"
+      - "3000:3000"
     environment:
-      - DB_PATH=/data/adventure.db
+      - TZ=${TZ:-UTC}
     volumes:
-      # Use HOST_DB_PATH if provided, otherwise default to the MCP's standard DB location
-      - ${HOST_DB_PATH:-${HOME}/.text-adventure-handler/adventure_handler.db}:/data/adventure.db:ro
+      - ${HOST_DB_DIR:-${HOME}/.text-adventure-handler}:/data:ro

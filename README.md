@@ -22,7 +22,7 @@ An MCP (Model Context Protocol) server that enables AI agents to run interactive
   - **Batch Execution**: `execute_batch` allows performing multiple game actions in a single turn for efficiency
   - **Word Randomization**: Predefined or AI-generated word lists for dynamic names and descriptions
 - **Concise MCP Descriptions**: Optimized for AI context usage
-- **Web UI Dashboard**: Visual interface for managing adventures, sessions, and game state (optional)
+- **Web UI (optional)**: A read-only companion screen that follows your games live: character sheet, story journal with dice results, quests, inventory, a map of known places, NPC memories, and faction standing
 
 ## Installation
 
@@ -50,31 +50,32 @@ pip install text-adventure-handler-mcp
 
 ## Web UI Interface
 
-The project includes an optional web-based dashboard that provides a visual interface for managing your text adventures. The web UI runs alongside the MCP server and allows you to:
+The web UI is a read-only companion screen for your games. Keep it open next to your AI client and it updates on its own as the narrator calls tools. It never writes to the database: the MCP server stays the only writer, so the UI cannot desync the narrator.
 
-- View and manage active game sessions
-- Monitor player state, inventory, and stats
-- Browse adventure history and summaries
-- Manage characters, locations, and items
-- Track game time and faction relationships
+What it shows:
 
-**Note:** The Web UI requires Docker and is distributed separately from the PyPI package.
+- **Sessions**: every game, with search, adventure and status filters, and sorting
+- **Character sheet**: HP, abilities with roll modifiers, conditions, currency, and in-game time
+- **Journal**: actions merged with dice rolls, skill checks, and chapter recaps, newest first. Narrator notes are hidden behind a spoiler toggle
+- **Quests, Inventory, Map, People, Factions**: objectives, carried and placed items, a graph of connected locations, NPCs with their memories and standing, and faction reputation
+- **Adventures**: the catalog, with abilities, opening text, word lists, and who has played each one
+
+Every view has its own URL, so you can bookmark or share a deep link. It has light and dark themes and works at phone width.
+
+The web UI is distributed as a Docker image, separately from the PyPI package.
 
 ### Running the Web UI
 
-#### Option 1: Pre-built Docker Image (Recommended)
-
-The easiest way to run the Web UI:
+#### Option 1: Pre-built Docker image (recommended)
 
 ```bash
-# Pull and run the pre-built image
-docker run -p 3000:80 \
-  -v ~/.text-adventure-handler/adventure_handler.db:/data/adventure.db:ro \
-  -e DB_PATH=/data/adventure.db \
+docker run -p 3000:3000 \
+  -v ~/.text-adventure-handler:/data:ro \
+  -e TZ="$(readlink /etc/localtime | sed 's#.*/zoneinfo/##')" \
   ghcr.io/narrowstacks/text-adventure-handler-mcp:latest
 ```
 
-Or using Docker Compose (requires cloning the repo):
+Or with Docker Compose (requires cloning the repo):
 
 ```bash
 git clone https://github.com/narrowstacks/text-adventure-handler-mcp.git
@@ -82,42 +83,55 @@ cd text-adventure-handler-mcp/web
 docker compose up
 ```
 
-#### Option 2: Build from Source
+#### Option 2: Build the image from source
 
 ```bash
-git clone https://github.com/narrowstacks/text-adventure-handler-mcp.git
 cd text-adventure-handler-mcp/web
 docker compose -f docker-compose.dev.yml up --build
 ```
 
-The dashboard will be available at [http://localhost:3000](http://localhost:3000).
+#### Option 3: Run with Bun, no Docker
+
+Requires [Bun](https://bun.sh) 1.4.5 or newer.
+
+```bash
+cd text-adventure-handler-mcp/web
+bun install
+bun run build
+bun run start
+```
+
+The dashboard is at [http://localhost:3000](http://localhost:3000).
 
 ### Web UI Configuration
 
-The web UI connects to the default database path: `~/.text-adventure-handler/adventure_handler.db`
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `DB_PATH` | `~/.text-adventure-handler/adventure_handler.db` (`/data/adventure_handler.db` in Docker) | SQLite file to read. `ADVENTURE_DB_PATH` also works, so one variable can serve both the MCP server and the UI |
+| `PORT` | `3000` | HTTP port |
+| `HOST` | `127.0.0.1` (`0.0.0.0` in Docker) | Interface to listen on |
+| `LIVE_POLL_MS` | `500` | How often to check the database for changes |
+| `TZ` | system zone | Set it to the MCP server's time zone; some timestamps are stored in local time |
+| `HOST_DB_DIR` | `~/.text-adventure-handler` | Docker Compose only: the host folder mounted read-only at `/data` |
 
-If your database is located elsewhere, update the `HOST_DB_PATH` environment variable:
+The container mounts the whole database folder rather than the single file, so SQLite can see the journal file while the MCP server is writing. If your database lives elsewhere:
 
 ```bash
-export HOST_DB_PATH="/path/to/your/adventure_handler.db"
-cd web && docker compose up
+HOST_DB_DIR=/path/to/folder docker compose up
 ```
+
+If the database does not exist yet, the UI says so and picks it up as soon as the MCP server creates it.
 
 ### Development Mode
 
-For local development without Docker:
-
 ```bash
-# Backend (port 3001)
-cd web/backend
+cd web
 bun install
-bun run dev
-
-# Frontend (port 5173)
-cd web/frontend
-bun install
-bun run dev
+DB_PATH=/path/to/a/test.db bun run dev   # API and frontend with hot reload on port 3000
+bun run check                            # typecheck, lint, and tests
 ```
+
+To get a database with sample sessions to look at, `bun run seed /tmp/demo.db` drives the real MCP tools to create one. See [`web/README.md`](web/README.md) for details.
 
 ## Claude Desktop Configuration
 
