@@ -26,6 +26,26 @@ An MCP (Model Context Protocol) server that enables AI agents to run interactive
 
 ## Installation
 
+### Claude Code plugin (recommended)
+
+Install the MCP server and a `/text-adventure-handler:play` skill in one step (requires [uv](https://docs.astral.sh/uv/)):
+
+```
+/plugin install text-adventure-handler --marketplace narrowstacks/text-adventure-handler-mcp
+```
+
+Or in two steps, from a terminal:
+
+```bash
+claude plugin marketplace add narrowstacks/text-adventure-handler-mcp
+claude plugin install text-adventure-handler@text-adventure-handler
+```
+
+Then run `/text-adventure-handler:play` (optionally with an adventure or session id). Game state
+is stored in `~/.text-adventure-handler/adventure_handler.db`, shared with the web UI. To use a
+different file, run `/plugin configure text-adventure-handler@text-adventure-handler` and set
+**Database path**, or pass `--config db_path=/path/to/adventure.db` at install time.
+
 ### Quick Start with uvx
 
 The easiest way to use this MCP server is via `uvx`, which fetches and runs the package automatically:

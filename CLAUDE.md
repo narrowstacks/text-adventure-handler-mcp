@@ -251,6 +251,15 @@ Create a JSON file in `src/adventure_handler/adventures/` following this structu
 
 The server will automatically load it on startup via `load_sample_adventures()`.
 
+## Claude Code Plugin
+
+The repo is also a Claude Code plugin marketplace: `.claude-plugin/marketplace.json` (repo root) lists one plugin in `plugin/`.
+
+- `plugin/.mcp.json` launches the server with `uvx --from git+https://github.com/narrowstacks/text-adventure-handler-mcp`, so installs track `main`. The DB path comes from the `db_path` userConfig option through the `ADVENTURE_DB_PATH` env var; its empty default falls back to the standard path.
+- `plugin/skills/play/SKILL.md` is the `/text-adventure-handler:play` skill.
+- Claude Code caches plugins by `version`: bump `plugin/.claude-plugin/plugin.json` whenever the skill or plugin config changes, or installed users will not get it.
+- Validate with `claude plugin validate . && claude plugin validate ./plugin --strict`.
+
 ## Important Implementation Details
 
 - **FastMCP Specifics**: All tools must be decorated with `@mcp.tool()`. Resources use `@mcp.resource(uri_pattern)` and return `Resource` objects.
