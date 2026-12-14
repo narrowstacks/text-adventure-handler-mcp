@@ -1,4 +1,5 @@
 import pytest
+from fastmcp.exceptions import ToolError
 from unittest.mock import MagicMock, patch, AsyncMock
 from adventure_handler.models import Character, GameSession, PlayerState
 from adventure_handler.server import manage_character
@@ -33,7 +34,7 @@ async def test_manage_character_create_success(mock_db, mock_session):
             "location": "Start"
         }
         
-        result = await manage_character.fn(
+        result = await manage_character(
             session_id="sess1",
             action="create",
             character_data=char_data
@@ -55,15 +56,12 @@ async def test_manage_character_create_missing_fields(mock_db, mock_session):
             "description": "A test character"
         }
         
-        result = await manage_character.fn(
-            session_id="sess1",
-            action="create",
-            character_data=char_data
-        )
-        
-        assert "error" in result
-        assert "Missing required fields" in result["error"]
-        assert "location" in result["error"]
+        with pytest.raises(ToolError, match="Missing required fields.*location"):
+            await manage_character(
+                session_id="sess1",
+                action="create",
+                character_data=char_data
+            )
         mock_db.add_character.assert_not_called()
 
 @pytest.mark.asyncio
@@ -83,7 +81,7 @@ async def test_manage_character_read(mock_db, mock_session):
         )
         mock_db.get_character.return_value = char
         
-        result = await manage_character.fn(
+        result = await manage_character(
             session_id="sess1",
             action="read",
             character_id="char1"
@@ -109,7 +107,7 @@ async def test_manage_character_update(mock_db, mock_session):
         )
         mock_db.get_character.return_value = char
         
-        result = await manage_character.fn(
+        result = await manage_character(
             session_id="sess1",
             action="update",
             character_id="char1",
@@ -125,7 +123,7 @@ async def test_manage_character_delete(mock_db, mock_session):
     with patch("adventure_handler.server.db", mock_db):
         mock_db.get_session.return_value = mock_session
         
-        result = await manage_character.fn(
+        result = await manage_character(
             session_id="sess1",
             action="delete",
             character_id="char1"

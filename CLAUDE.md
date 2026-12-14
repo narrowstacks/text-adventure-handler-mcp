@@ -12,7 +12,7 @@ Text Adventure Handler MCP is a Model Context Protocol (MCP) server built with F
 
 - **Always use UV to test out Python files, functions, and tests.**
 - **Create and use a test db, not a user's db.**
-- **Python Version**: Requires Python >= 3.10 (configured in pyproject.toml)
+- **Python Version**: Requires Python >= 3.11 (FastMCP 4 floor; configured in pyproject.toml)
 
 ## Tools
 
@@ -28,8 +28,8 @@ Use context7 tools to get information about any API or library we use (such as F
 # Development mode (recommended)
 uv run python -m adventure_handler
 
-# Run with Web UI (requires Docker and local repo)
-uv run python -m adventure_handler --web-ui --open-browser
+# Run over Streamable HTTP instead of stdio
+uv run python -m adventure_handler --transport http --port 8000
 
 # Run with custom DB path
 uv run python -m adventure_handler --db-path /path/to/db.sqlite
@@ -53,9 +53,7 @@ uv run pytest tests/test_server.py
 # Run with coverage
 uv run pytest --cov=adventure_handler
 
-# Run with dev dependencies
-uv pip install -e ".[dev]"
-pytest
+# Dev dependencies live in [dependency-groups] and are installed by `uv sync`
 ```
 
 ### Code Quality
@@ -80,16 +78,16 @@ uv build
 # Install from PyPI (when published)
 pip install text-adventure-handler-mcp
 
-# Install with dev dependencies
-uv pip install -e ".[dev]"
+# Install with dev dependencies (dependency group)
+uv sync
 ```
 
 ## Code Architecture
 
 ### Module Structure
 
-- **`server.py`**: FastMCP server definition with all MCP tools and resources. Entry point for MCP functionality. Contains tool definitions decorated with `@mcp.tool()` and resource definitions with `@mcp.resource()`.
-- **`__main__.py`**: Simple entry point that loads sample adventures and calls `mcp.run()`.
+- **`server.py`**: FastMCP 4 server definition with all MCP tools, resources, and prompts. Server `instructions`, version, and a `lifespan` (schema init + adventure loading) are set on the `FastMCP(...)` constructor.
+- **`__main__.py`**: argparse entry point (`--db-path`, `--transport stdio|http`, `--host`, `--port`, `--log-level`). Configures stderr logging and calls `mcp.run()`.
 - **`database.py`**: SQLite database layer (`AdventureDB` class) with async CRUD operations for all game entities.
 - **`models.py`**: Pydantic models for all data structures (Adventure, GameSession, PlayerState, DiceRoll, Character, Location, Item, Memory, StatusEffect, Faction, etc.).
 - **`dice.py`**: D&D-style dice rolling mechanics with advantage/disadvantage support.
@@ -262,10 +260,11 @@ The repo is also a Claude Code plugin marketplace: `.claude-plugin/marketplace.j
 
 ## Important Implementation Details
 
-- **FastMCP Specifics**: All tools must be decorated with `@mcp.tool()`. Resources use `@mcp.resource(uri_pattern)` and return `Resource` objects.
+- **FastMCP Specifics**: Every tool is declared as `@mcp.tool(title=..., annotations=<READ_ONLY|WRITE|WRITE_IDEMPOTENT|DESTRUCTIVE>, tags={...})`; pick the preset that honestly describes what the tool does to the DB. Decorators return the plain function, so tests call tools directly (no `.fn`). Resources declare `mime_type` on the decorator and return `str`; raise `ResourceError` when not found. `tests/test_protocol.py` enforces titles and annotations on every tool.
 - **Async Operations**: All database operations are async using `aiosqlite`. Use `await` for all database calls.
 - **State Immutability**: Never modify session state without persisting to database, or changes will be lost.
-- **Error Handling**: Tools return `{"error": "message"}` dictionaries rather than raising exceptions to provide graceful failures to AI agents.
+- **Error Handling**: Tools `raise ToolError("message")` (from `fastmcp.exceptions`), which reaches the client as a tool result with `isError: true`. Do not return `{"error": ...}` dicts: clients read those as success. Per-item failures inside a successful result (e.g. `execute_batch` entries) stay as data.
+- **Logging**: Never `print()` in server code. On stdio, stdout is the JSON-RPC stream; use the `adventure_handler` logger (stderr).
 - **JSON Serialization**: SQLite stores complex data as JSON strings. Models handle serialization/deserialization automatically.
 - **Input Validation**: Use `JsonDict` type for parameters that can be either dict or JSON string.
 - **Word List Matching**: The `get_random_word()` function returns `None` if a word list or category doesn't exist, allowing template processing to preserve the original placeholder.
