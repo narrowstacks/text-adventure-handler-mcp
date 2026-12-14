@@ -15,11 +15,12 @@ export function relativeTime(iso: string | null, now = Date.now()): string {
 
 export const absoluteTime = (iso: string | null) => (iso ? dateFmt.format(new Date(iso)) : "unknown");
 
+const startOfDay = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+
 export function dayLabel(iso: string | null, now = Date.now()): string {
   if (!iso) return "Undated";
   const d = new Date(iso);
-  const start = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
-  const days = Math.round((start(new Date(now)) - start(d)) / 86400000);
+  const days = Math.round((startOfDay(new Date(now)) - startOfDay(d)) / 86400000);
   if (days === 0) return "Today";
   if (days === 1) return "Yesterday";
   return dayFmt.format(d);

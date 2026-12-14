@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useLive } from "./live";
 
 export class ApiError extends Error {
@@ -35,36 +35,36 @@ export interface ApiState<T> {
 export function useApi<T>(url: string | null): ApiState<T> {
   const { version } = useLive();
   const [tick, setTick] = useState(0);
-  const [state, setState] = useState<{ url: string | null; data?: T; error?: ApiError; loading: boolean }>(() => ({
+  // Identifies one request: a new URL, a database change, or a manual reload.
+  const key = url === null ? null : `${url}#${version}#${tick}`;
+  const [state, setState] = useState<{ url: string | null; key?: string; data?: T; error?: ApiError }>(() => ({
     url,
     data: url ? (cache.get(url) as T | undefined) : undefined,
-    loading: url !== null,
   }));
-  const current = useRef(url);
-  current.current = url;
 
-  // Reset synchronously when the URL changes so we never show another page's data.
+  // Reset during render when the URL changes so we never show another page's data.
   if (state.url !== url) {
-    setState({ url, data: url ? (cache.get(url) as T | undefined) : undefined, loading: url !== null });
+    setState({ url, data: url ? (cache.get(url) as T | undefined) : undefined });
   }
 
   useEffect(() => {
-    if (!url) return;
+    if (url === null || key === null) return;
+    // Aborting on cleanup also drops responses for a URL we have navigated away from.
     const controller = new AbortController();
-    setState((s) => (s.loading ? s : { ...s, loading: true }));
     getJson<T>(url, controller.signal)
       .then((data) => {
         cache.set(url, data);
-        if (current.current === url) setState({ url, data, loading: false });
+        if (!controller.signal.aborted) setState({ url, key, data });
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted) return;
         const err = error instanceof ApiError ? error : new ApiError(0, "Could not reach the journal server");
-        if (current.current === url) setState((s) => ({ ...s, url, error: err, loading: false }));
+        setState((s) => ({ ...s, url, key, error: err }));
       });
     return () => controller.abort();
-  }, [url, version, tick]);
+  }, [url, key]);
 
   const reload = useCallback(() => setTick((t) => t + 1), []);
-  return { data: state.data, error: state.data ? undefined : state.error, loading: state.loading, reload };
+  const loading = key !== null && state.key !== key;
+  return { data: state.data, error: state.data ? undefined : state.error, loading, reload };
 }
