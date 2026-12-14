@@ -1,43 +1,38 @@
 """Entry point for running the MCP server via uvx or command line."""
-import asyncio
-import sys
+import argparse
+import logging
 import os
+import sys
 
 
-def main():
-    """Main entry point for the adventure handler MCP server."""
-    # Check for --db-path argument manually to set env var before importing server
-    db_path = None
-    filtered_args = [sys.argv[0]]
+def main() -> None:
+    """Parse CLI flags and run the adventure handler MCP server."""
+    parser = argparse.ArgumentParser(prog="text-adventure-handler-mcp")
+    parser.add_argument("--db-path", help="SQLite database path (default: ~/.text-adventure-handler/)")
+    parser.add_argument(
+        "--transport",
+        choices=["stdio", "http"],
+        default="stdio",
+        help="stdio for local clients (default), http for Streamable HTTP",
+    )
+    parser.add_argument("--host", default="127.0.0.1", help="HTTP bind host")
+    parser.add_argument("--port", type=int, default=8000, help="HTTP port")
+    parser.add_argument("--log-level", default="INFO", help="Log level (logs go to stderr)")
+    args = parser.parse_args()
 
-    i = 1
-    while i < len(sys.argv):
-        if sys.argv[i] == "--db-path" and i + 1 < len(sys.argv):
-            db_path = sys.argv[i + 1]
-            i += 2
-        elif sys.argv[i].startswith("--db-path="):
-            db_path = sys.argv[i].split("=", 1)[1]
-            i += 1
-        else:
-            filtered_args.append(sys.argv[i])
-            i += 1
+    # Logs must go to stderr: stdout is the JSON-RPC channel on the stdio transport.
+    logging.basicConfig(stream=sys.stderr, level=args.log_level.upper())
 
-    # Set environment variable for DB path if provided
-    # This MUST happen before importing server (which inits DB)
-    if db_path:
-        os.environ["ADVENTURE_DB_PATH"] = db_path
+    # The DB path must be set before importing server, which creates the AdventureDB.
+    if args.db_path:
+        os.environ["ADVENTURE_DB_PATH"] = args.db_path
 
-    # Now import server modules
-    from .server import mcp, load_sample_adventures
+    from .server import mcp
 
-    # Clean up sys.argv so FastMCP doesn't choke on our flags
-    sys.argv = filtered_args
-
-    # Load sample adventures from JSON files
-    asyncio.run(load_sample_adventures())
-
-    # Run the FastMCP server
-    mcp.run()
+    if args.transport == "http":
+        mcp.run(transport="http", host=args.host, port=args.port)
+    else:
+        mcp.run(transport="stdio", show_banner=False)
 
 
 if __name__ == "__main__":
