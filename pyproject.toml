@@ -46,3 +46,6 @@ target-version = "py311"
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
+# Bundle smoke tests need Node and network; run them with `pytest -m mcpb`.
+addopts = "-m 'not mcpb'"
+markers = ["mcpb: smoke tests that build and run the .mcpb bundles"]
