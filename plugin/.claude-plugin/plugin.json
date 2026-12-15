@@ -1,6 +1,6 @@
 {
   "name": "text-adventure-handler",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Persistent, dice-driven text adventures. Bundles the Text Adventure Handler MCP server and a play skill that runs Claude as the narrator.",
   "author": {
     "name": "Aaron Anderson"

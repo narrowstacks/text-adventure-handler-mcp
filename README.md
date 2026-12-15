@@ -2,7 +2,11 @@
 
 An MCP (Model Context Protocol) server that enables AI agents to run interactive text adventures with persistent game state, dice-based action resolution, adventure-specific character stats, and dynamic world management.
 
-**Fastest start (Claude Code):** `/plugin install text-adventure-handler --marketplace narrowstacks/text-adventure-handler-mcp`, then `/text-adventure-handler:play`.
+**Fastest start:** in Claude Desktop, install
+[text-adventure-handler.mcpb](https://github.com/narrowstacks/text-adventure-handler-mcp/releases/latest/download/text-adventure-handler.mcpb)
+and ask Claude to start a text adventure. In Claude Code, run
+`/plugin install text-adventure-handler --marketplace narrowstacks/text-adventure-handler-mcp`, then
+`/text-adventure-handler:play`.
 
 ## Features
 
@@ -25,15 +29,33 @@ An MCP (Model Context Protocol) server that enables AI agents to run interactive
   - **Word Randomization**: Predefined or AI-generated word lists for dynamic names and descriptions
 - **Concise MCP Descriptions**: Optimized for AI context usage
 - **Modern MCP**: FastMCP 4, tool titles and safety annotations, structured errors, resources, a `play_adventure` prompt, and stdio or Streamable HTTP transports
+- **Claude Desktop Extension**: A one-click `.mcpb` bundle attached to every release
 - **Claude Code Plugin**: One-command install from this repo's plugin marketplace, with a narrator `/play` skill
 - **Web UI (optional)**: A read-only companion screen that follows your games live: character sheet, story journal with dice results, quests, inventory, a map of known places, NPC memories, and faction standing
 
 ## Installation
 
-Every option below needs [uv](https://docs.astral.sh/uv/), which fetches a suitable Python
-automatically. Installing with pip instead requires Python 3.11+.
+### Claude Desktop
 
-### Claude Code plugin (recommended)
+1. Download
+   [text-adventure-handler.mcpb](https://github.com/narrowstacks/text-adventure-handler-mcp/releases/latest/download/text-adventure-handler.mcpb).
+2. Double-click the file, or drag it into Claude Desktop's **Settings → Extensions**, and
+   click **Install**.
+3. Ask Claude to start a text adventure, or pick the **play_adventure** prompt.
+
+Claude Desktop runs the server with its built-in uv, so you don't need Python or uv installed.
+
+**Database path** (optional, in the extension's settings) is the SQLite file that holds your
+games. Leave it empty to use `~/.text-adventure-handler/adventure_handler.db`, the same file
+the Claude Code plugin and the web UI use.
+
+If the extension fails to install or start, your Claude Desktop may predate built-in uv
+support. Each release also has a fallback bundle, `text-adventure-handler-uvx-<version>.mcpb`,
+which runs your system's `uvx` to fetch the server from PyPI. It needs
+[uv](https://docs.astral.sh/uv/) installed and on your `PATH`. Download it from the
+[latest release](https://github.com/narrowstacks/text-adventure-handler-mcp/releases/latest).
+
+### Claude Code plugin
 
 Install the MCP server and a `/text-adventure-handler:play` skill in one step:
 
@@ -48,12 +70,16 @@ claude plugin marketplace add narrowstacks/text-adventure-handler-mcp
 claude plugin install text-adventure-handler@text-adventure-handler
 ```
 
-Then run `/text-adventure-handler:play` (optionally with an adventure or session id). Game state
+The plugin runs the server with `uvx`, so it needs [uv](https://docs.astral.sh/uv/). Then run
+`/text-adventure-handler:play` (optionally with an adventure or session id). Game state
 is stored in `~/.text-adventure-handler/adventure_handler.db`, shared with the web UI. To use a
 different file, run `/plugin configure text-adventure-handler@text-adventure-handler` and set
 **Database path**, or pass `--config db_path=/path/to/adventure.db` at install time.
 
 ### Quick Start with uvx
+
+The options below need [uv](https://docs.astral.sh/uv/), which fetches a suitable Python
+automatically. Installing with pip instead requires Python 3.11+.
 
 The easiest way to use this MCP server is via `uvx`, which fetches and runs the package automatically:
 
@@ -166,52 +192,11 @@ bun run check                            # typecheck, lint, and tests
 
 To get a database with sample sessions to look at, `bun run seed /tmp/demo.db` drives the real MCP tools to create one. See [`web/README.md`](web/README.md) for details.
 
-## Claude Desktop and Other MCP Clients
+## Manual configuration (advanced)
 
-Claude Code users should use the [plugin](#claude-code-plugin-recommended) instead.
-
-For Claude Desktop, configure the server in your settings file (other stdio MCP clients take the same command and args):
-
-- **macOS**: `~/Library/Application Support/Claude/claude_desktop_config.json`
-- **Windows**: `%APPDATA%\Claude\claude_desktop_config.json`
-
-#### 1. Basic Configuration (Recommended)
-
-Uses `uvx` to fetch and run the latest version automatically.
-
-```json
-{
-  "mcpServers": {
-    "text-adventure": {
-      "command": "uvx",
-      "args": ["text-adventure-handler-mcp"]
-    }
-  }
-}
-```
-
-#### 2. Run from GitHub (Latest Version)
-
-If you want to run the absolute latest version directly from the repository:
-
-```json
-{
-  "mcpServers": {
-    "text-adventure": {
-      "command": "uvx",
-      "args": [
-        "--from",
-        "git+https://github.com/narrowstacks/text-adventure-handler-mcp",
-        "text-adventure-handler-mcp"
-      ]
-    }
-  }
-}
-```
-
-#### 3. Custom Database Location
-
-If you want to store your game data in a specific location (instead of the default `~/.text-adventure-handler/`), add the `ADVENTURE_DB_PATH` environment variable:
+Claude Desktop users should install the [extension](#claude-desktop) and Claude Code users the
+[plugin](#claude-code-plugin). For other stdio MCP clients, or to edit Claude Desktop's
+`claude_desktop_config.json` by hand, use:
 
 ```json
 {
@@ -219,33 +204,15 @@ If you want to store your game data in a specific location (instead of the defau
     "text-adventure": {
       "command": "uvx",
       "args": ["text-adventure-handler-mcp"],
-      "env": {
-        "ADVENTURE_DB_PATH": "/Users/username/my_games/adventure.db"
-      }
+      "env": { "ADVENTURE_DB_PATH": "/path/to/adventure.db" }
     }
   }
 }
 ```
 
-#### 4. Local Development Configuration
-
-If you have cloned the repository and want to use your local version:
-
-```json
-{
-  "mcpServers": {
-    "text-adventure-local": {
-      "command": "uv",
-      "args": ["run", "python", "-m", "adventure_handler"],
-      "cwd": "/absolute/path/to/text-adventure-handler-mcp"
-    }
-  }
-}
-```
-
-#### 5. Restart Claude Desktop
-
-Completely quit and restart Claude Desktop for the changes to take effect.
+Omit `env` to use the default database. To run a local checkout, use `"command": "uv"` and
+`"args": ["run", "--directory", "/path/to/text-adventure-handler-mcp", "text-adventure-handler-mcp"]`.
+Restart the client after editing its config.
 
 ## Quick Start
 
@@ -539,6 +506,8 @@ uv sync                  # install, including dev dependencies
 uv run pytest            # tests (unit + protocol tests through the in-memory MCP client)
 uv run ruff check        # lint
 uv run python -m adventure_handler --db-path /tmp/dev.db   # run against a throwaway DB
+python scripts/build_mcpb.py                            # build the .mcpb bundles into dist/ (needs Node)
+MCPB_DIST=dist uv run pytest -m mcpb                    # smoke-test the built bundles
 ```
 
 ## License

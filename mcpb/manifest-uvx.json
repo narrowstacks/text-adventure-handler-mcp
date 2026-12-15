@@ -1,0 +1,187 @@
+{
+  "manifest_version": "0.3",
+  "name": "text-adventure-handler",
+  "display_name": "Text Adventure Handler",
+  "version": "0.2.2",
+  "description": "Persistent, dice-driven text adventures with Claude as the narrator. Requires uv (https://docs.astral.sh/uv/) installed on your system.",
+  "long_description": "For Claude Desktop versions without built-in uv support. This bundle runs your system's uvx, which downloads the server from PyPI, so uv must be installed and on your PATH. If the standard bundle installs and runs, prefer it.\n\nClaude narrates; this server keeps score. Games save to a local SQLite database: characters with rolled stats, d20 checks and combat, inventory, NPCs with memories, factions, quests, an in-game clock, and chapter recaps. Includes seven adventures (fantasy, sci-fi horror, noir, steampunk, pirates, and more). Start with the play_adventure prompt, or just ask Claude to start a text adventure. The optional web UI reads the same database file.",
+  "author": {
+    "name": "Aaron Anderson",
+    "url": "https://github.com/narrowstacks"
+  },
+  "homepage": "https://github.com/narrowstacks/text-adventure-handler-mcp",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/narrowstacks/text-adventure-handler-mcp"
+  },
+  "icon": "icon.png",
+  "server": {
+    "type": "binary",
+    "entry_point": "src/adventure_handler/__main__.py",
+    "mcp_config": {
+      "command": "uvx",
+      "args": [
+        "--from",
+        "text-adventure-handler-mcp==0.2.2",
+        "text-adventure-handler-mcp"
+      ],
+      "env": {
+        "ADVENTURE_DB_PATH": "${user_config.db_path}"
+      }
+    }
+  },
+  "tools": [
+    {
+      "name": "initial_instructions",
+      "description": "Start-of-session guide and adventure catalog"
+    },
+    {
+      "name": "get_rules",
+      "description": "Look up rule sections for the narrator"
+    },
+    {
+      "name": "narrator_thought",
+      "description": "Private narrator planning, hidden from the player"
+    },
+    {
+      "name": "execute_batch",
+      "description": "Run several state changes in one call"
+    },
+    {
+      "name": "list_adventures",
+      "description": "List adventure templates"
+    },
+    {
+      "name": "list_sessions",
+      "description": "List recent games to resume"
+    },
+    {
+      "name": "start_adventure",
+      "description": "Begin a new game and create a character"
+    },
+    {
+      "name": "continue_adventure",
+      "description": "Resume a saved game"
+    },
+    {
+      "name": "take_action",
+      "description": "Resolve an action with a d20 roll"
+    },
+    {
+      "name": "combat_round",
+      "description": "Resolve a round of combat"
+    },
+    {
+      "name": "roll_check",
+      "description": "Stat check or raw d20 roll"
+    },
+    {
+      "name": "skill_check",
+      "description": "Stat-versus-threshold check with no roll"
+    },
+    {
+      "name": "modify_state",
+      "description": "Change HP, stats, score, or location"
+    },
+    {
+      "name": "update_quest",
+      "description": "Start, update, or complete quests"
+    },
+    {
+      "name": "manage_character",
+      "description": "Create and manage NPCs"
+    },
+    {
+      "name": "manage_location",
+      "description": "Create and manage locations"
+    },
+    {
+      "name": "manage_item",
+      "description": "Create and manage world items"
+    },
+    {
+      "name": "manage_faction",
+      "description": "Factions and reputation"
+    },
+    {
+      "name": "manage_economy",
+      "description": "Currency, buying, and selling"
+    },
+    {
+      "name": "manage_time",
+      "description": "In-game clock and day/night"
+    },
+    {
+      "name": "manage_status_effect",
+      "description": "Timed buffs and debuffs"
+    },
+    {
+      "name": "record_event",
+      "description": "Log an event that witnesses remember"
+    },
+    {
+      "name": "add_character_memory",
+      "description": "Plant a memory, rumor, or secret in an NPC"
+    },
+    {
+      "name": "interact_npc",
+      "description": "Simple NPC relationship change"
+    },
+    {
+      "name": "get_session_info",
+      "description": "State, history, memories, and nearby entities"
+    },
+    {
+      "name": "manage_inventory",
+      "description": "Add, remove, list, or use items"
+    },
+    {
+      "name": "manage_summary",
+      "description": "Chapter recaps for long campaigns"
+    },
+    {
+      "name": "randomize_word",
+      "description": "Random names, places, and items"
+    },
+    {
+      "name": "generate_initial_content",
+      "description": "Custom opening scenario"
+    }
+  ],
+  "prompts": [
+    {
+      "name": "play_adventure",
+      "description": "Start or resume a narrated game",
+      "arguments": [
+        "adventure_id",
+        "session_id"
+      ],
+      "text": "Run a text adventure as the narrator. Adventure: ${arguments.adventure_id}. Session to resume: ${arguments.session_id}. Call initial_instructions first, narrate only from tool results, and end each turn by asking for the player's next move."
+    }
+  ],
+  "user_config": {
+    "db_path": {
+      "type": "string",
+      "title": "Database path",
+      "description": "SQLite file for game state. Leave empty to use the default, ~/.text-adventure-handler/adventure_handler.db, which the web UI also reads.",
+      "required": false,
+      "default": ""
+    }
+  },
+  "compatibility": {
+    "platforms": [
+      "darwin",
+      "win32",
+      "linux"
+    ]
+  },
+  "keywords": [
+    "mcp",
+    "text-adventure",
+    "games",
+    "interactive-fiction",
+    "dice",
+    "rpg"
+  ],
+  "license": "MIT"
+}

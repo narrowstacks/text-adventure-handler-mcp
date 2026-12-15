@@ -4,7 +4,7 @@
       "command": "uvx",
       "args": [
         "--from",
-        "git+https://github.com/narrowstacks/text-adventure-handler-mcp",
+        "text-adventure-handler-mcp==0.2.2",
         "text-adventure-handler-mcp"
       ],
       "env": {

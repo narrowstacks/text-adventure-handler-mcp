@@ -94,6 +94,7 @@ uv sync
 - **`randomizer.py`**: Word list randomization and template substitution system for dynamic content.
 - **`json_validator.py`**: Custom JSON validation for FastMCP tools to handle both dict and JSON string inputs.
 - **`prompt_and_rules.json`**: Centralized game rules, workflow, and narrator guidelines loaded by `initial_instructions()`.
+- **`mcpb/`** and **`scripts/`**: Claude Desktop bundle manifests and icon, the bundle build script, and the version check (see below).
 
 ### Data Flow
 
@@ -253,10 +254,17 @@ The server will automatically load it on startup via `load_sample_adventures()`.
 
 The repo is also a Claude Code plugin marketplace: `.claude-plugin/marketplace.json` (repo root) lists one plugin in `plugin/`.
 
-- `plugin/.mcp.json` launches the server with `uvx --from git+https://github.com/narrowstacks/text-adventure-handler-mcp`, so installs track `main`. The DB path comes from the `db_path` userConfig option through the `ADVENTURE_DB_PATH` env var; its empty default falls back to the standard path.
-- `plugin/skills/play/SKILL.md` is the `/text-adventure-handler:play` skill.
+- `plugin/.mcp.json` launches the server with `uvx --from text-adventure-handler-mcp==<version>`, pinned to the PyPI release. The DB path comes from the `db_path` userConfig option through the `ADVENTURE_DB_PATH` env var; its empty default falls back to the standard path.
+- `plugin/skills/play/SKILL.md` is the `/text-adventure-handler:play` skill. It defers to `NARRATOR_RULES` in `server.py`, which go into the server `instructions` and the `play_adventure` prompt so every client gets them. Change the rules there, not in the skill.
 - Claude Code caches plugins by `version`: bump `plugin/.claude-plugin/plugin.json` whenever the skill or plugin config changes, or installed users will not get it.
 - Validate with `claude plugin validate . && claude plugin validate ./plugin --strict`.
+
+## Claude Desktop Bundle (.mcpb)
+
+- `mcpb/manifest.json` is the main bundle: manifest 0.4, `uv` server type, so Claude Desktop runs it with its built-in uv. `mcpb/manifest-uvx.json` is the fallback for older Desktop builds: manifest 0.3, `binary` type, running the user's `uvx` with `text-adventure-handler-mcp==<version>` from PyPI. `mcpb/icon.png` is shared.
+- Both manifests list every tool. When you add, rename, or remove a tool or prompt, update both; `tests/test_mcpb_manifest.py` fails otherwise.
+- `python scripts/build_mcpb.py` stages the package into a temp dir, runs `mcpb validate` and `mcpb pack` through npx (needs Node), and writes `text-adventure-handler-<version>.mcpb`, a fixed-name copy `text-adventure-handler.mcpb` (for `releases/latest/download/` links), and `text-adventure-handler-uvx-<version>.mcpb` to `dist/`.
+- Smoke test: `MCPB_DIST=dist uv run pytest -m mcpb`. It unzips each bundle, runs the manifest's command with an empty `HOME` and empty db path, and plays an opening move over stdio JSON-RPC. The uvx bundle is pointed at a wheel built from the checkout instead of PyPI. Plain `uv run pytest` skips it (`-m 'not mcpb'` in pyproject); without `MCPB_DIST` it builds the bundles itself and skips if npx or uv is missing.
 
 ## CI and Releases
 
@@ -266,8 +274,12 @@ The repo is also a Claude Code plugin marketplace: `.claude-plugin/marketplace.j
   - the web UI's `bun run check` and build
   - a Docker build and run of the web image
   - `claude plugin validate`
-  - a check that `plugin/.claude-plugin/plugin.json` and `pyproject.toml` versions match
-- To release: bump `version` in both `pyproject.toml` and `plugin.json`, merge, then `gh release create vX.Y.Z --target main`. Publishing a release runs CI, then PyPI (the tag must equal `v` + the pyproject version) and the ghcr image.
+  - the Claude Desktop bundles: `scripts/check_versions.py`, then build and smoke-test them
+- Release checklist:
+  1. Bump the version everywhere: `pyproject.toml` (then `uv lock`), `plugin/.claude-plugin/plugin.json`, the `text-adventure-handler-mcp==` pin in `plugin/.mcp.json`, and `version` plus the PyPI pin in `mcpb/manifest.json` and `mcpb/manifest-uvx.json`.
+  2. Run `python scripts/check_versions.py` (CI runs it too).
+  3. Merge, then `gh release create vX.Y.Z --target main`. Release soon after merging: the plugin's pin points at a version that is not on PyPI until then.
+- Publishing a release runs CI, then PyPI (the tag must equal `v` + the pyproject version), the ghcr image, and `mcpb-release.yml`, which checks the tag with `check_versions.py vX.Y.Z`, builds and smoke-tests the bundles, and uploads all three to the release. Do not build bundles by hand for a release.
 - Actions are pinned to commit SHAs. Dependabot (`.github/dependabot.yml`) bumps them and the uv, bun and Docker dependencies weekly, after a 7-day cooldown.
 
 ## Important Implementation Details

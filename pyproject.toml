@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "text-adventure-handler-mcp"
-version = "0.2.1"
+version = "0.2.2"
 description = "MCP server for interactive text adventures with persistent game state, dice-based action resolution, and dynamic content generation"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -46,3 +46,6 @@ target-version = "py311"
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
+# Bundle smoke tests need Node and network; run them with `pytest -m mcpb`.
+addopts = "-m 'not mcpb'"
+markers = ["mcpb: smoke tests that build and run the .mcpb bundles"]
