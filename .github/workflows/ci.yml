@@ -73,6 +73,29 @@ jobs:
           asyncio.run(main())
           PY
 
+  mcpb:
+    name: Claude Desktop bundles
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.11"
+          enable-cache: true
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+      - name: Versions match everywhere
+        run: uv run --no-project python scripts/check_versions.py
+      - name: Build bundles
+        run: uv run --no-project python scripts/build_mcpb.py
+      - name: Smoke-test bundles
+        env:
+          MCPB_DIST: dist
+        run: uv run pytest -m mcpb -v
+
   web:
     name: Web UI
     runs-on: ubuntu-latest
@@ -132,9 +155,3 @@ jobs:
         run: |
           bunx @anthropic-ai/claude-code@"$CLAUDE_CODE_VERSION" plugin validate .
           bunx @anthropic-ai/claude-code@"$CLAUDE_CODE_VERSION" plugin validate ./plugin --strict
-      - name: Plugin and package versions match
-        run: |
-          py=$(grep -m1 '^version = ' pyproject.toml | cut -d'"' -f2)
-          plugin=$(python3 -c "import json;print(json.load(open('plugin/.claude-plugin/plugin.json'))['version'])")
-          echo "pyproject $py, plugin $plugin"
-          test "$py" = "$plugin"
