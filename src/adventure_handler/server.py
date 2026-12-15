@@ -39,12 +39,27 @@ JsonDict = Annotated[dict | None, BeforeValidator(json_or_dict_validator)]
 # Logs go to stderr: on the stdio transport, stdout carries the JSON-RPC stream.
 logger = logging.getLogger("adventure_handler")
 
-SERVER_INSTRUCTIONS = """\
-Runs persistent, dice-driven text adventures. You are the narrator.
-Call initial_instructions first: it returns the required workflow, rules, and adventure catalog.
-Then either list_sessions + continue_adventure to resume, or start_adventure to begin.
+# Narrator rules shared by the server instructions and the play_adventure prompt, so every
+# client gets them (a .mcpb bundle cannot carry the Claude Code /play skill).
+NARRATOR_RULES = """\
+Narrator rules:
+1. Call initial_instructions first and follow its workflow and rules for the whole session.
+2. Narrate only from tool results. Never invent game state.
+3. Resolve uncertain actions with take_action, skill_check, or combat_round. Change the world \
+(inventory, NPCs, locations, items, quests, factions) with the manage_* tools.
+4. Use narrator_thought for private planning. Never show it to the player.
+5. If a tool returns an error (isError), fix the call or recover in-story. Do not mention tool \
+mechanics unless the player asks.
+6. Keep narration vivid and concise.
+7. End each turn with a prompt for the player's next move.
+8. Never make choices for the player."""
+
+SERVER_INSTRUCTIONS = f"""\
+Runs persistent, dice-driven text adventures. You are the narrator; the tools keep score.
+To begin, list_sessions + continue_adventure to resume, or start_adventure for a new game.
 All game state lives on the server: change it only through tools, never through narration alone.
-Tool failures come back as errors (isError); read the message and recover in-story."""
+
+{NARRATOR_RULES}"""
 
 db = AdventureDB()
 
@@ -1480,8 +1495,7 @@ def play_adventure(adventure_id: str | None = None, session_id: str | None = Non
         )
     return (
         "Act as the narrator of an interactive text adventure using the Text Adventure Handler "
-        "tools. Call initial_instructions first and follow its workflow and rules exactly. "
-        f"{target} Keep all game state in the tools; narrate outcomes from their results."
+        f"tools. After initial_instructions: {target}\n\n{NARRATOR_RULES}"
     )
 
 

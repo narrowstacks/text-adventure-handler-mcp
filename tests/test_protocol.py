@@ -63,4 +63,29 @@ async def test_play_prompt(client):
     prompts = {p.name for p in await client.list_prompts()}
     assert "play_adventure" in prompts
     result = await client.get_prompt("play_adventure", {"session_id": "abc"})
-    assert "abc" in result.messages[0].content.text
+    text = result.messages[0].content.text
+    assert "abc" in text
+    assert server.NARRATOR_RULES in text
+
+
+NARRATOR_RULE_PHRASES = [
+    "initial_instructions first",
+    "Never invent game state",
+    "take_action, skill_check, or combat_round",
+    "manage_* tools",
+    "narrator_thought",
+    "Never show it to the player",
+    "recover in-story",
+    "vivid and concise",
+    "player's next move",
+    "Never make choices for the player",
+]
+
+
+@pytest.mark.parametrize("phrase", NARRATOR_RULE_PHRASES)
+def test_narrator_rules_cover(phrase):
+    assert phrase in server.NARRATOR_RULES
+
+
+async def test_server_instructions_carry_narrator_rules(client):
+    assert server.NARRATOR_RULES in client.instructions
