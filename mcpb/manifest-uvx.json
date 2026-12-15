@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "text-adventure-handler",
   "display_name": "Text Adventure Handler",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Persistent, dice-driven text adventures with Claude as the narrator. Requires uv (https://docs.astral.sh/uv/) installed on your system.",
   "long_description": "For Claude Desktop versions without built-in uv support. This bundle runs your system's uvx, which downloads the server from PyPI, so uv must be installed and on your PATH. If the standard bundle installs and runs, prefer it.\n\nClaude narrates; this server keeps score. Games save to a local SQLite database: characters with rolled stats, d20 checks and combat, inventory, NPCs with memories, factions, quests, an in-game clock, and chapter recaps. Includes seven adventures (fantasy, sci-fi horror, noir, steampunk, pirates, and more). Start with the play_adventure prompt, or just ask Claude to start a text adventure. The optional web UI reads the same database file.",
   "author": {
@@ -22,7 +22,7 @@
       "command": "uvx",
       "args": [
         "--from",
-        "text-adventure-handler-mcp==0.2.1",
+        "text-adventure-handler-mcp==0.2.2",
         "text-adventure-handler-mcp"
       ],
       "env": {
