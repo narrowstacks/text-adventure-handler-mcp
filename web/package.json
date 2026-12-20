@@ -2,7 +2,7 @@
   "name": "text-adventure-web",
   "private": true,
   "type": "module",
-  "packageManager": "bun@1.4.5",
+  "packageManager": "bun@1.5.0",
   "scripts": {
     "dev": "bun --hot server/index.ts",
     "build": "bun build server/index.ts --target=bun --production --outdir=dist --public-path=/",
