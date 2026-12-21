@@ -14,16 +14,16 @@
     "seed": "uv run --project .. python scripts/seed_demo_db.py"
   },
   "dependencies": {
-    "@fontsource-variable/fraunces": "^5.3.1",
+    "@fontsource-variable/fraunces": "^5.3.2",
     "@fontsource-variable/literata": "^5.3.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
     "@types/bun": "^1.4.5",
-    "@types/react": "^19.3.3",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
-    "oxlint": "^1.96.0",
+    "oxlint": "^1.98.0",
     "typescript": "^7.0.2"
   }
 }
