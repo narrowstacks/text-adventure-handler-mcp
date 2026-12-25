@@ -15,7 +15,7 @@
   },
   "dependencies": {
     "@fontsource-variable/fraunces": "^5.3.1",
-    "@fontsource-variable/literata": "^5.3.1",
+    "@fontsource-variable/literata": "^6.0.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
